@@ -94,20 +94,6 @@ constraint matrix, and `ocs.cvxpy_harness` is a validation harness that checks
 small problems against a reference solver. Both need the `validation` extra,
 `pip install "ocsolver[validation]"`.
 
-## Project structure
-
-```
-ocs/model/        the modeling layer (Variable, Parameter, minimize) and the compiler
-ocs/solver/       the PDHG engine, the equilibration and metric construction, the stopping tests,
-                  and the variants (pdhg_admm, the imaging streaming executor)
-ocs/operators/    the built-in linear operators
-ocs/prox/         the library of proximal blocks
-ocs/transport/    the specialized quadratic optimal transport solver
-ocs/variants.py   the public entry points of the variants
-ocs/cvxpy_mf/, ocs/cvxpy_harness/   the CVXPY interfaces
-examples/, docs/, tests/
-```
-
 ## Tests and bug reports
 
 Run the tests from the cloned repository with `python -m pytest tests`.
