@@ -11,7 +11,7 @@ Remedy B here is a simplified matrix-free optimal-diagonal preconditioner
 and descend the diagonal to shrink kappa.  Its cost driver is lambda_min, which is
 slow matrix-free -- that is the point of the comparison.
 
-Run:  PYTHONPATH=/home/miria/OCSolver/OCS /home/miria/jaxenv2/bin/python examples/equil_bakeoff.py
+Run:  python examples/equil_bakeoff.py
 """
 import numpy as np
 import jax.numpy as jnp

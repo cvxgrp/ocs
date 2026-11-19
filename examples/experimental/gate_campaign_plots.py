@@ -5,7 +5,7 @@ Reads the per-run CSVs and *_summary.json files written by gated_weight_runner.p
 and the competitors' recorded numbers per problem class, and writes one figure per
 class plus a summary table.  No solver is run here: matplotlib and csv only.
 
-    /home/miria/jaxenv2/bin/python examples/experimental/gate_campaign_plots.py
+    python examples/experimental/gate_campaign_plots.py
 
 Outputs: profiling/gate_campaign_20260911/gate_campaign_<class>.png (+ copies in
 OCS_paper/figs/), summary.csv, summary_table.tex, and readings.txt (the numbers the

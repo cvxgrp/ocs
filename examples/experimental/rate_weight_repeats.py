@@ -1,5 +1,6 @@
 """Separate KEVIN same-device repeated-process MCF campaign; no pooled timings."""
 from pathlib import Path
+import sys
 import argparse
 import json
 import os
@@ -63,7 +64,7 @@ def main():
             for arm in (["fixed_fast","fercoq"] if (rep+seed)%2==0 else ["fercoq","fixed_fast"]):
                 name=f"mcf120_s{seed}_{arm}_rep{rep}"
                 command=["flock","-w","1800","/tmp/ocs_research_20260914.gpu.lock","timeout","300s",
-                    str(Path.home()/"jaxenv/bin/python"),str(root/"scripts/rate_weight_pilot.py"),
+                    sys.executable,str(root/"scripts/rate_weight_pilot.py"),
                     "--model","mcf","--size","120","--seed",str(seed),"--arm",arm,"--tol","1e-4",
                     "--max-iters","30000","--seconds","120","--repeat-solves","3","--allowed-host","KEVIN-A51",
                     "--out",str(root/"results"/name)]

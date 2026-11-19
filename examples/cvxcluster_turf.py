@@ -33,8 +33,8 @@ timed inside the child.  One CSV row per (mode, tasks, servers, solver):
 
     plots/cvxcluster_turf.csv
 
-Run (5090):  cd examples && ~/jaxenv/bin/python cvxcluster_turf.py --tasks 100000 --mode shape --solvers OCS
-             /home/miria/optenv2/bin/python cvxcluster_turf.py --tasks 100000 --mode shape --solvers HIGHS,CUOPT,SCS
+Run (5090):  cd examples && python cvxcluster_turf.py --tasks 100000 --mode shape --solvers OCS
+             python cvxcluster_turf.py --tasks 100000 --mode shape --solvers HIGHS,CUOPT,SCS
 """
 import os, sys, time, csv, argparse, json, subprocess
 import numpy as np

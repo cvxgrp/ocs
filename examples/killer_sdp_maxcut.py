@@ -11,7 +11,7 @@ diagonal).  The PSD cone is handled by the block eigendecomposition projection.
 We validate the SDP value against CVXPY/SCS on a small graph, then show it runs at
 larger k where the vectorized constraint matrix (k x k^2) would be wasteful to form.
 
-Run:  PYTHONPATH=/home/miria/OCSolver/OCS /home/miria/jaxenv2/bin/python examples/killer_sdp_maxcut.py
+Run:  python examples/killer_sdp_maxcut.py
 """
 import time
 import numpy as np

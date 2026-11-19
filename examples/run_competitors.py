@@ -1,6 +1,6 @@
-"""Run competitor solvers (optenv: cuOpt, HiGHS) and write CSVs into ../plots/ for
-overlay on the hero plots.  Run with the optenv python:
-    /home/miria/envs/optenv/bin/python examples/run_competitors.py
+"""Run competitor solvers (cuOpt, HiGHS) and write CSVs into ../plots/ for
+overlay on the hero plots.  Run with a Python that has them installed:
+    python examples/run_competitors.py
 """
 import os, csv, time
 import numpy as np, scipy.sparse as sp

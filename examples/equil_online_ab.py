@@ -11,7 +11,7 @@ Four arms, all judged on iters-to-1e-3 and final residual on the same bench:
 The question: does (d) match (b)'s iters-to-tol with NO separate equilibration pass?
 If yes, online equilibration earns its place.  Operator-pure throughout.
 
-Run:  PYTHONPATH=/home/miria/OCSolver/OCS /home/miria/jaxenv2/bin/python examples/equil_online_ab.py
+Run:  python examples/equil_online_ab.py
 """
 import os, json
 import ocs

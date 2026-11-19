@@ -13,7 +13,7 @@ actually matters (dense-nnls column-imbalanced, fft-nnls row-imbalanced):
 a variant that matches the baseline's iters-to-1e-3 and nvar reduction at <= its
 setup cost.
 
-Run:  PYTHONPATH=/home/miria/OCSolver/OCS /home/miria/jaxenv2/bin/python examples/equil_probe_ab.py
+Run:  python examples/equil_probe_ab.py
 """
 import os, json
 import numpy as np

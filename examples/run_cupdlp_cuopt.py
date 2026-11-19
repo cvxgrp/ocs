@@ -8,7 +8,7 @@ memory, so on the operator problems (FFT) they hit a materialization wall.  A ha
 memory guard prevents ever pushing the host/GPU to a crash.
 
 Run with the opt env:
-    /home/miria/envs/optenv/bin/python examples/run_cupdlp_cuopt.py
+    python examples/run_cupdlp_cuopt.py
 """
 import os, csv, time
 import numpy as np, scipy.sparse as sp

@@ -1,7 +1,7 @@
-"""Competitor SOLVE-TIME curves for the wedge plots (optenv): SCS on the
+"""Competitor SOLVE-TIME curves for the wedge plots: SCS on the
 materialized SOCP forms of FFT-LASSO and MRI-TV, small sizes (SCS factorizes the
 dense operator each iteration -> slow, and OOMs), with a hard memory guard.
-Run:  /home/miria/envs/optenv/bin/python examples/competitors_socp.py
+Run:  python examples/competitors_socp.py
 """
 import os, csv, time
 import numpy as np, cvxpy as cp

@@ -18,7 +18,7 @@ profiles T are fixed infrastructure while the priorities p, capacities S, and
 counts n vary each scheduling round, the operator is shared and only the data
 changes: the parametric regime (compile once, solve many rounds batched).
 
-Run:  PYTHONPATH=/home/miria/OCSolver/OCS /home/miria/jaxenv2/bin/python examples/killer_cvxcluster.py
+Run:  python examples/killer_cvxcluster.py
 """
 import time
 import numpy as np

@@ -8,7 +8,7 @@ This is the a/b measurement bench that every equilibration change (one-probe
 SMFE, Jacobi tier, online warmup-refine) is judged on.  Run BEFORE changing
 anything to capture the baseline.
 
-Run:  /home/miria/jaxenv2/bin/python examples/equil_harness.py
+Run:  python examples/equil_harness.py
 """
 import os, time, json
 import numpy as np

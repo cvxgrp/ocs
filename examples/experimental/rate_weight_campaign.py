@@ -56,7 +56,7 @@ def main():
     for name,options in jobs:
         out=root/"results"/name
         command=["flock","-w","1800","/tmp/ocs_research_20260914.gpu.lock","timeout","300s",
-                 str(Path.home()/"jaxenv/bin/python"),str(root/"scripts/rate_weight_pilot.py"),
+                 sys.executable,str(root/"scripts/rate_weight_pilot.py"),
                  *options,"--out",str(out)]
         entry={"name":name,"command":command}
         with (root/"results"/f"{name}.log").open("w") as log:
