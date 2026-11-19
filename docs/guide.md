@@ -1,0 +1,211 @@
+# OCS guide
+
+This guide holds the parts of the former README that go beyond the hello
+world: a second example, the variants of the algorithm, batches, the built-in
+operators, the proximal blocks, the stopping tests in full, the scaling, and
+the interfaces. The README has the installation, the hello world, and the
+project structure.
+
+## Example: bounded least squares
+
+The following code solves a least-squares problem in which the variable is
+constrained by lower and upper bounds.
+
+```python
+import numpy as np
+import jax.numpy as jnp
+import ocs
+
+# Problem data.
+m, n = 30, 20
+np.random.seed(1)
+A = jnp.asarray(np.random.randn(m, n), dtype=jnp.float32)
+b = jnp.asarray(np.random.randn(m), dtype=jnp.float32)
+
+# The operator, given only as a function that computes A @ v.
+K = ocs.LinearOperator.from_forward(lambda v: A @ v, n=n, m=m)
+
+# Construct the problem family: minimize (1/2)||Kx - b||_2^2 subject to 0 <= x <= 1.
+x = ocs.Variable(n)
+family = ocs.minimize([ocs.box(x, 0.0, 1.0), ocs.least_squares(K @ x - ocs.Parameter("b"))])
+
+# Compile once, then solve an instance.
+compiled = family.compile(tol=1e-3)
+sol = compiled.solve_instance({"b": b})
+print(sol.status)
+print(sol.x)
+```
+
+`from_forward` builds the adjoint of a JAX-linear function by automatic
+differentiation. A subclass of `ocs.LinearOperator` can instead supply
+`matvec` and `rmatvec` directly.
+
+## Algorithm and variants
+
+The default algorithm is plain PDHG, with steps set by the equilibration. A variant is selected when compiling:
+
+```python
+compiled = family.compile(tol=1e-3)                       # plain PDHG, the default
+compiled = family.compile(tol=1e-3, variant="halpern")    # PDHG with Halpern steps and restarts
+compiled = family.compile(tol=1e-3, variant="pdhg_admm")  # PDHG followed by ADMM
+```
+
+- `variant="halpern"` averages each step with the start of a round of iterations and starts each round from the
+  averages of the previous one. On the largest imaging problems it needs fewer iterations than plain PDHG.
+- `variant="pdhg_admm"` runs PDHG for `admm_start` iterations (default 3100) and then ADMM with parameter `admm_rho`
+  (default 0.1) from the point and duals PDHG reached. The least-squares terms stay in the x-update, a linear
+  system solved by the conjugate gradient method from operator products, and every other term is split. It suits a
+  least-squares term combined with a term that couples many entries of `x`, such as total variation.
+- The streaming variant keeps the dual variable and the product temporaries in host memory and passes them through
+  the device in slices. In this release it is available for the Fourier and total-variation imaging model, as
+  `ocs.variants.StreamingImaging`, and `variant="streaming"` on another family raises an error.
+
+Every variant accepts a point only by the stopping test of [Accuracy](#accuracy).
+
+## Batches
+
+A compiled family also solves a batch of instances in one GPU call,
+`compiled.solve_many_results(data)`, where each row of the data is one
+instance. Each returned `Solution` is held to the same test as
+`solve_instance`.
+
+For repeated dense quadratic optimal transport, a specialized solver is
+described in [quadratic_transport.md](quadratic_transport.md).
+
+## Operators
+
+Built-in operators include the subsampled Fourier transform (`FFTMask`), the
+discrete cosine and Haar wavelet transforms (`DCTOperator`, `HaarWavelet`),
+Gaussian blur (`GaussianBlur`), 2-D and 3-D discrete gradients (`Gradient2D`,
+`Gradient3D`), the row and column sums of optimal transport
+(`MarginalOperator`), Kronecker and Sylvester products (`Kronecker`,
+`Sylvester`), and multicommodity flow incidence (`MultiCommodityFlow`).
+Operators are composed with `@`, `+`, and scalar multiplication.
+
+## Proximal blocks
+
+Each term passed to `ocs.minimize` applies one block function to an affine
+expression `z = K x + b`. The metric is the most general scaling the block's
+proximal operator accepts.
+
+| Term | Block function of `z` | Metric |
+|---|---|---|
+| `equality(e)` | indicator of `z = 0` | diagonal |
+| `nonneg(e)` | indicator of `z >= 0` | diagonal |
+| `box(e, lo, hi)` | indicator of `lo <= z <= hi` | diagonal |
+| `l1(e, lam)` | `lam ||z||_1` | diagonal |
+| `least_squares(e)` | `(1/2) ||z||_2^2` | full |
+| `l2(e, lam)` | `lam ||z||_2` | full |
+| `group_l2(e, lam, group_size)` | `lam sum_g ||z_g||_2` | full |
+| `pinball(e, tau)` | `sum_i max(tau z_i, (tau - 1) z_i)` | diagonal |
+| `logistic(e)` | `sum_i log(1 + exp(z_i))` | diagonal |
+| `pwl(e, ...)` | separable convex piecewise-linear | diagonal |
+| `soc(e)` | indicator of `||w||_2 <= s`, where `z = (s, w)` | full |
+| `psd(e, k)` | indicator of `z`, as a `k x k` matrix, being PSD | full |
+| `exp_cone(e)`, `pow_cone(e)` | exponential and power cones | scalar |
+
+Each block is also a `ProxBlock` object, such as `ocs.NonNeg()`, whose method
+`with_linear_quadratic(d, e)` returns the block
+`f(z) + d^T z + (1/2) z^T diag(e) z`, with its proximal operator evaluated
+from that of `f`. Exponential and power cone support is experimental.
+
+## Accuracy
+
+OCS has one default stopping test and two options. All three are
+operator-pure. They reach the operator `K` only through its forward and
+adjoint products, and none of them forms, factors, or reads `K` entry by
+entry. The certified gap's rounding guard on a structured operator, such as a
+bin-packing or diagonal operator, also takes products with the entrywise
+absolute value of `K`, built from the arrays that define the operator. The
+options differ only in what they need from the block functions.
+
+**Default: the residual test.** At the returned point `x` and dual `y`, one
+proximal evaluation per block, at a step set by the point and the data, gives
+an exact subgradient pair `(zbar, ybar)` with `ybar` in the subdifferential of
+`f` at `zbar`. The point is accepted when the primal residual
+`r_p = K x + b - zbar` and the dual residual `r_d = K^T ybar` satisfy
+
+```
+||r_p[i]||_2 <= tol * max(||K_i x||_2, ||b_i||_2)   for every block i,
+||r_d||_2    <= tol * max_i ||K_i^T ybar_i||_2.
+```
+
+It needs only the operator products and the proximal operators of the
+blocks. The test depends on the returned pair and the data alone, so two
+algorithms that return the same pair get the same verdict, and it does not
+change when the blocks and the objective are rescaled. It bounds the
+residuals of the optimality conditions, not the objective error.
+
+```python
+compiled = family.compile(tol=1e-3)
+sol = compiled.solve_instance(data)
+```
+
+**Option: the certified gap.** A dual feasible point `y` gives a lower bound
+`D(y)` on the optimal value. The certified gap accepts `x` when its relative
+primal infeasibility is at most `tol` and
+
+```
+|J(x) - D(y)| <= tol * max(|J(x)|, |D(y)|).
+```
+
+Select it when compiling, to stop on it, or evaluate it at a returned pair:
+
+```python
+compiled = family.compile(tol=1e-3, accuracy="objective_gap")
+bound = compiled.objective_bound(sol.x, sol.y, data)
+```
+
+It needs, for every block, the value, the conjugate value, and the test for
+membership in the conjugate's domain, in addition to the proximal operator.
+
+**Option: an anchor.** Given a strictly feasible point with a finite
+objective, a solve returns the mixture of the iterate and the anchor with the
+smallest anchor weight that makes the objective finite, found by bisection,
+and applies the residual test to that point. `sol.anchor_theta` is the
+weight.
+
+```python
+sol = compiled.solve_instance(data, anchor=x_feasible)
+```
+
+It needs the values of the block functions in addition to their proximal
+operators.
+
+`sol.status` is one of `solved`, `inaccurate`, `unverified`,
+`primal_infeasible`, `unbounded`, and `numerical_error`. The status `solved`
+means the selected test passed at the returned point, and
+`sol.accuracy_criterion` names it, `relative_residuals` or `objective_gap`.
+The status `inaccurate` means the test failed or the iteration limit came
+first, and `unverified` means the certified gap could not be decided, for
+example because no dual feasible point was found. The default tolerance is
+`tol=1e-3`, and the iterates are in single precision.
+
+## Scaling
+
+By default, OCS equilibrates with the stochastic matrix-free method of Diamond
+and Boyd, from operator products alone. It uses a diagonal metric where a
+block supports one, and a scalar metric otherwise. A richer metric is chosen
+per term,
+
+```python
+compiled = family.compile(equilibrate="construct", metric_classes={0: "full"})
+```
+
+with classes `scalar`, `diagonal`, `full`, `spatial_full` (one second-order
+cone term), and `automorphism` (second-order and semidefinite cones). The key
+is the index of a dual term, counting the terms in order and skipping the term
+applied to `x` itself. A full metric shared by the groups of a term pays when
+the ill conditioning lies inside the groups, in the same rotation for every
+group, the gain in conditioning exceeds the extra cost of an iteration, and the
+operator is reused. It also pays on second-order cones of dimension 64 and
+above. It is slower on a single solve, because the construction is part of
+the first use.
+
+## Interfaces
+
+The native interface is the one above: operators, proximal blocks, and `ocs.minimize`.
+`ocs.cvxpy_mf` solves a CVXPY problem without forming its constraint matrix.
+`ocs.cvxpy_harness` does form the matrix, and is used only to check small
+problems against a reference solver. Both need the `validation` extra,
+`pip install "./OCS[validation]"`.
