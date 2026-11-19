@@ -208,4 +208,4 @@ The native interface is the one above: operators, proximal blocks, and `ocs.mini
 `ocs.cvxpy_mf` solves a CVXPY problem without forming its constraint matrix.
 `ocs.cvxpy_harness` does form the matrix, and is used only to check small
 problems against a reference solver. Both need the `validation` extra,
-`pip install "./OCS[validation]"`.
+`pip install "ocsolver[validation]"`.

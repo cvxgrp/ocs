@@ -48,13 +48,18 @@ functions.
 OCS requires Python 3.12 and JAX 0.11.1. On an NVIDIA GPU, run
 
 ```
-git clone https://github.com/miria00/OCS.git
 pip install "jax[cuda12]==0.11.1"
-pip install ./OCS
+pip install ocsolver
 ```
 
-For small problems on a CPU, install `jax==0.11.1` in place of
-`jax[cuda12]==0.11.1`. This release was tested on NVIDIA A100-SXM4-80GB GPUs.
+and import it as `ocs`. For small problems on a CPU, install `jax==0.11.1`
+in place of `jax[cuda12]==0.11.1`. This release was tested on NVIDIA
+A100-SXM4-80GB GPUs. To install from source,
+
+```
+git clone https://github.com/cvxgrp/ocs.git
+pip install ./ocs
+```
 
 ## Hello world
 
@@ -97,7 +102,7 @@ The native interface is the one above: operators, proximal blocks, and
 `ocs.minimize`. `ocs.cvxpy_mf` solves a CVXPY problem without forming its
 constraint matrix, and `ocs.cvxpy_harness` is a validation harness that checks
 small problems against a reference solver. Both need the `validation` extra,
-`pip install "./OCS[validation]"`.
+`pip install "ocsolver[validation]"`.
 
 ## Project structure
 
