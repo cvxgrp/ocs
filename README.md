@@ -33,16 +33,6 @@ semidefinite, exponential, and power cones, the l1, l2, and group l2 norms,
 least squares, the pinball and logistic losses, and separable piecewise-linear
 functions.
 
-## Features
-
-- Operators given only as functions, including in the equilibration and the stopping test
-- Compile once, solve many: one family, many instances, one at a time or as a batch in one GPU call
-- Scalar, diagonal, and full metrics for the proximal blocks, chosen per term
-- Two stopping tests: the residual test (the default) and a certified objective gap
-- Plain PDHG by default, with Halpern steps, PDHG followed by ADMM, and a streaming executor as variants
-- Single precision by default, with `precision="float64"` for the iteration
-- Apache 2.0 licensed
-
 ## Installation
 
 OCS requires Python 3.12 and JAX 0.11.1. On an NVIDIA GPU, run
