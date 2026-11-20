@@ -2,6 +2,12 @@
 
 ## 0.3.9 (2026-11-18)
 
+- 2026-11-20, before the first upload: the streaming imaging executor (`ocs.solver.imaging_streamed.StreamingImaging`)
+  takes a supplied primal start, `solve(x0=...)`, a finite real vector of the volume's entries used for the iterate and
+  its extrapolation with zero duals, as the measurement-derived start of the paper's billion-voxel solve; without
+  it the start is zero as before. The attribute `start` records which. tests/test_streaming_warm_start.py covers
+  both starts at a small side, the recorded start, the cast of a float64 start, and the refusal of a start of the
+  wrong shape, a non-finite entry or a complex dtype before anything runs.
 - 2026-11-20, before the first upload: `ocs.doctor` (`python -m ocs.doctor`) reports the versions, the device
   JAX found, the driver and GPU through `nvidia-smi`, the CPU count and the compile cache, and runs the README's
   hello world on that device with a one-line verdict. `OCS_DEVICE=auto|gpu|cpu` and `ocs.use_device()` choose

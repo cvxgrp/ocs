@@ -59,7 +59,7 @@ class ImagingReturn:
 
 
 class StreamingImaging:
-    """Owned zero-start solve of nonnegative FFT least squares plus isotropic TV.
+    """Owned solve of nonnegative FFT least squares plus isotropic TV, from zero or a supplied start.
 
     Only the exact no-DC, unique-frequency, real-primal family is admitted.
     The fixed steps obey tau*sigma*||[F;D]||^2 <= 0.99^2 < 1. This selects
@@ -329,20 +329,32 @@ class StreamingImaging:
             report['gap'], report['primal']['objective'], report['certificate']['d_lower'],
             report, history, 'certifying' if report['certificate']['valid'] else 'none')
 
-    def solve(self, *, max_updates=100000, seconds=10800, observer=None):
-        """One zero-start invocation, original 1e-3 request, strongest valid lower.
+    def solve(self, *, max_updates=100000, seconds=10800, observer=None, x0=None):
+        """One invocation from zero or from a supplied primal start.
 
-        Checks at 0,100,300,700,... and at the update ceiling. A wall deadline
-        ends admission of new 100-update units; the current completed state is
-        assessed and returned. The external supervisor bounds checking too.
+        ``x0``, when given, is the starting primal: a finite float32 vector of
+        the volume's ``n`` entries (any real dtype is cast), used for both the
+        iterate and its extrapolation, with zero duals, as a measurement-derived
+        start.  Without it the start is zero.  Checks at 0,100,300,700,... and
+        at the update ceiling. A wall deadline ends admission of new 100-update
+        units; the current completed state is assessed and returned. The
+        external supervisor bounds checking too.
         """
         if self._used or self._state is not None:
             raise RuntimeError("family invocation is consumed")
         if max_updates < 0 or seconds <= 0:
             raise ValueError("invalid budget")
+        start = None
+        if x0 is not None:
+            xs = np.asarray(x0)
+            if xs.shape != (self.n,) or xs.dtype.kind not in "fiu" or not np.isfinite(xs).all():
+                raise ValueError(f"x0 must be a finite real vector of {self.n} entries")
+            xs = np.array(xs, dtype=np.float32, copy=True)
+            start = (xs, xs.copy(), np.zeros(2 * self.k, np.float32), np.zeros((*self.shape, 3), np.float32))
+        self.start = "supplied" if start is not None else "zero"
         self._used = True
         t0 = time.monotonic()
-        self.upload()
+        self.upload(start)
         state = self.freeze()
         done, segment, strongest, history = 0, 100, None, []
         termination = 'iteration_limit'

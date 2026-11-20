@@ -59,6 +59,8 @@ compiled = family.compile(tol=1e-3, variant="pdhg_admm")  # PDHG followed by ADM
 - The streaming variant keeps the dual variable and the product temporaries in host memory and passes them through
   the device in slices. In this release it is available for the Fourier and total-variation imaging model, as
   `ocs.variants.StreamingImaging`, and `variant="streaming"` on another family raises an error.
+  Its `solve` starts from zero, or from a supplied primal `x0` (a finite real vector of the volume's entries,
+  used with zero duals), which is how the billion-voxel solve of the paper starts from a measurement-derived point.
 
 Every variant accepts a point only by the stopping test of [Accuracy](#accuracy).
 

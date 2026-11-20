@@ -51,7 +51,7 @@ git clone https://github.com/cvxgrp/ocs.git
 pip install ./ocs
 ```
 
-## Checking the installation
+## Verifying the installation
 
 ```
 python -m ocs.doctor
