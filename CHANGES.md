@@ -2,6 +2,14 @@
 
 ## 0.3.9 (2026-11-18)
 
+- 2026-11-20, before the first upload: `ocs.doctor` (`python -m ocs.doctor`) reports the versions, the device
+  JAX found, the driver and GPU through `nvidia-smi`, the CPU count and the compile cache, and runs the README's
+  hello world on that device with a one-line verdict. `OCS_DEVICE=auto|gpu|cpu` and `ocs.use_device()` choose
+  the JAX platform before JAX starts, never overriding an explicit `JAX_PLATFORMS`. JAX's persistent compilation
+  cache is on by default under `~/.cache/ocs/jax_cache` (`OCS_CACHE_DIR`, `OCS_COMPILE_CACHE=0` to turn it off,
+  `OCS_COMPILE_CACHE_MIN_SECS`, default 1). The solver is unchanged: the cache stores executables, never numbers,
+  and the first-use timings of the paper were taken without it. tests/test_doctor.py covers the report, the
+  override in a subprocess, the refusal once JAX has started, and the cache round trip.
 - Release 0.3.9, from release candidate 8 (2026-11-17) with the three changes below. The version is `0.3.9` in the
   package, the distribution and the release identity test.
 - README.md is short, as the SCS readme is: what OCS solves, the features, installation, a hello world of ten lines

@@ -7,6 +7,9 @@ instances with changing data on the GPU in float32.  A result is ``solved``
 only when the returned point passes the acceptance test of
 ``ocs.model.compile.ACCEPTANCE_POLICY_ID`` at the requested tolerance.
 """
+from . import _device as _device                              # OCS_DEVICE and the compile cache, before JAX starts
+_DEVICE_CONFIG = _device.configure_from_environment()
+from ._device import use_device
 from .experimental.plan import plan, plan_family, Plan   # ocs.plan is the experimental planner
 from .operators import LinearOperator, Identity, Diagonal, Dense, Weighted, Compose, OpSum, Scale, FFTMask, MarginalOperator, Gradient2D, LeftMatMul, BinPack, Gradient3D, Sylvester, Kronecker, MultiCommodityFlow, CommoditySum, DCTOperator, HaarWavelet, GaussianBlur, InverseLaplacian
 from .prox import (
@@ -44,4 +47,14 @@ __all__ = [
     "soc", "psd", "exp_cone", "pow_cone", "capped_simplex", "log_utility", "power_utility",
     "CompiledFamily", "Solution",
     "OBJECTIVE_BOUND_STATUS", "OBJECTIVE_BOUND_EPISTEMIC_LIMIT",
+    # environment
+    "use_device", "doctor",
 ]
+
+
+def __getattr__(name):
+    # ``ocs.doctor`` is loaded on first use, so ``python -m ocs.doctor`` runs it once.
+    if name == "doctor":
+        from .doctor import doctor as _doctor
+        return _doctor
+    raise AttributeError(name)

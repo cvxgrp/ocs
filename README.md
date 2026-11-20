@@ -51,6 +51,19 @@ git clone https://github.com/cvxgrp/ocs.git
 pip install ./ocs
 ```
 
+## Checking the installation
+
+```
+python -m ocs.doctor
+```
+
+prints the versions, the device JAX found, and the result of a small solve on
+it, with a one-line verdict. `OCS_DEVICE=cpu` hides the GPU and `OCS_DEVICE=gpu`
+asks for it; `ocs.use_device("cpu")` does the same from Python before the first
+array is created. OCS turns on JAX's persistent compilation cache under
+`~/.cache/ocs/jax_cache` (or `$OCS_CACHE_DIR`), so a second process with the
+same program shapes skips the compile; `OCS_COMPILE_CACHE=0` turns it off.
+
 ## Hello world
 
 The following code minimizes `(1/2)||Kx - b||_2^2` subject to `x >= 0`, with
