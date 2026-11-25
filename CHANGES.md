@@ -2,10 +2,21 @@
 
 ## 0.3.9 (2026-11-18)
 
-- 2026-11-25, before the first upload: the plain routing policy's fold of a declared `Diagonal` least-squares term
-  into the primal step takes the diagonal from one forward product, `K 1`, instead of the operator's stored array,
-  so the default path reaches every operator only through its products. For `Diagonal`, `matvec(x) = d * x`, so the
-  folded term and every returned point are unchanged bit for bit (checked on six fold-taking instances on the CPU).
+- 2026-11-25, before the first upload: compiling and solving a family on the default path reads no operator's
+  arrays. The solver applies every operator only through `matvec` and `rmatvec`, and its routing reads only an
+  operator's class and the facts the operator declares about itself at construction: `Diagonal.nonsingular` and
+  `Diagonal.positive`, `Weighted.constant_weight`, and `FFTMask.unique_subset` and `FFTMask.contains_dc`. The fold of
+  a declared `Diagonal` least-squares term into the primal step takes its diagonal from one forward product, `K 1`
+  (for `Diagonal`, `matvec(x) = d * x`, so the folded term is unchanged bit for bit). The certified gap's eligibility
+  checks for the packing, ridge and Fourier-l1 routes read those declared facts instead of `w`, `d` and `idx`, and
+  the no-DC route reads the kept frequencies only when it first runs, so every eligibility decision is unchanged. The
+  certified gap itself (`accuracy="objective_gap"`, `objective_bound`, `certificate`), `equilibrate="exact"`,
+  `refine="auto"` and `ocs.cvxpy_harness` remain the opt-in paths that read operator arrays (docs/guide.md, Accuracy).
+- 2026-11-25, before the first upload: the docstrings of `Solution.accuracy_criterion`, `ACCURACY_CRITERIA`,
+  `compile_family(accuracy=...)`, `solve_instance` and `objective_bound` name the default criterion as the code applies
+  it, `"relative_residuals"`, with `"objective_gap"` the option and the default only where no residual pair applies.
+  docs/quadratic_transport.md states the default transport criterion the same way, and the guide's block table gives
+  each block's declared metric class and the most general metric it accepts. Documentation only.
 - 2026-11-20, before the first upload: the streaming imaging executor (`ocs.solver.imaging_streamed.StreamingImaging`)
   takes a supplied primal start, `solve(x0=...)`, a finite real vector of the volume's entries used for the iterate and
   its extrapolation with zero duals, as the measurement-derived start of the paper's billion-voxel solve; without

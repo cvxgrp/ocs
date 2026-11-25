@@ -3,8 +3,19 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from .base import LinearOperator
+
+
+def _host_values(a):
+    """The host values of a concrete array, or None for a traced one.  Used only by
+    an operator's own constructor to declare facts about itself, so that the
+    solver reads declared facts and never the operator's data."""
+    try:
+        return np.asarray(a)
+    except (jax.errors.TracerArrayConversionError, jax.errors.ConcretizationTypeError):
+        return None
 
 
 class Identity(LinearOperator):
@@ -26,11 +37,18 @@ class Identity(LinearOperator):
 
 
 class Diagonal(LinearOperator):
-    """K = diag(d)."""
+    """K = diag(d).
+
+    The constructor declares ``nonsingular`` (every d_i != 0) and ``positive``
+    (every d_i > 0), or None when d is traced; the solver's routing reads these
+    declared facts, never d itself."""
     def __init__(self, d):
         d = jnp.asarray(d, jnp.float32)
         super().__init__((d.shape[0], d.shape[0]))
         self.d = d
+        host = _host_values(d)
+        self.nonsingular = None if host is None else bool(np.all(host != 0))
+        self.positive = None if host is None else bool(np.all(host > 0))
 
     def matvec(self, x):
         return self.d * x
@@ -48,12 +66,20 @@ class Diagonal(LinearOperator):
 class Weighted(LinearOperator):
     """Row-scaled operator  K = diag(w) B.  Scales the rows of a base operator by
     w (e.g. per-measurement weights / confidences); a wide-range w makes K
-    row-ill-conditioned even when B is well conditioned."""
+    row-ill-conditioned even when B is well conditioned.
+
+    The constructor declares ``constant_weight``, the common value of w when
+    every entry is equal, else None (also None when w is empty or traced); the
+    solver's routing reads this declared fact, never w itself."""
     def __init__(self, base, w):
         w = jnp.asarray(w, jnp.float32)
         super().__init__(base.shape)
         self.base = base
         self.w = w
+        host = _host_values(w)
+        flat = None if host is None else host.reshape(-1)
+        self.constant_weight = (float(flat[0]) if flat is not None and flat.size and np.all(flat == flat[0])
+                                else None)
 
     def matvec(self, x):
         return self.w * self.base.matvec(x)

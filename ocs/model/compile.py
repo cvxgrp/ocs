@@ -182,13 +182,16 @@ class Solution:
     # ``status`` above is awarded by exactly one criterion, and this field
     # names it.  No reader has to guess, and no comparison can quietly be made
     # between two points accepted on different tests.
-    #   "objective_gap"  the default: a strict lower bound on the optimal
-    #                    value was certified AT THIS POINT and the relative gap
-    #                    to the primal value here met ``tol``.
-    #   "relative_residuals"  requested at compile: the relative primal and
+    #   "relative_residuals"  the default since 0.3.9: the relative primal and
     #                    dual residuals of one exact subgradient pair built from
     #                    the returned pair met ``tol``.  Approximate optimality
     #                    conditions, NOT an objective-accuracy claim.
+    #   "objective_gap"  requested at compile (and the default only where no
+    #                    residual pair applies: CGLS with a ridge, a
+    #                    non-relative residual_norm, online warm-up): a strict
+    #                    lower bound on the optimal value was certified AT THIS
+    #                    POINT and the relative gap to the primal value here
+    #                    met ``tol``.
     #   "fixed_point"    the former default, now reachable only by explicit
     #                    request: the relative prox-graph residual met ``tol``.
     #                    NOT an objective-accuracy claim.
@@ -259,12 +262,14 @@ class Solution:
 
 
 ACCURACY_CRITERIA = ("objective_gap", "residual", "relative_residuals")
-# "objective_gap"       the default: certified dual bound, relative feasibility
-#                       and relative objective gap at the returned pair.
-# "relative_residuals"  relative primal and dual residuals of one exact
-#                       subgradient pair built from the returned pair by one
-#                       data-scaled prox per block (make_pair_residual_components).
-#                       It sets the in-loop measure, so it is chosen at compile.
+# "relative_residuals"  the default (DEFAULT_ACCURACY below): relative primal and
+#                       dual residuals of one exact subgradient pair built from
+#                       the returned pair by one data-scaled prox per block
+#                       (make_pair_residual_components).  It sets the in-loop
+#                       measure, so it is chosen at compile.
+# "objective_gap"       the option, and the default only where no residual pair
+#                       applies: certified dual bound, relative feasibility and
+#                       relative objective gap at the returned pair.
 # "residual"            the former default, kept for reproducing earlier runs.
 _RESIDUAL_LABEL = {"residual": "fixed_point", "relative_residuals": "relative_residuals"}
 # The criterion of compile_family(accuracy=None) since 0.3.9, on the PDHG path
@@ -1033,21 +1038,22 @@ class CompiledFamily:
 
     def solve_instance(self, data=None, warm_start=None, *, accuracy=None, refine=None,
                        anchor=None):
-        """Solve one instance and accept it on a CERTIFIED OBJECTIVE GAP.
+        """Solve one instance and accept it on the criterion chosen at compile.
 
-        The default criterion is ``accuracy="objective_gap"``: ``status`` is
-        ``"solved"`` only when a strict lower bound on the optimal objective
-        value is certified at the returned point AND the relative gap to the
-        primal value there meets ``tol``.  The test names only the returned
-        pair and the problem data.  It does not mention this algorithm, its
-        metric, its step sizes or its iterate sequence, which is what makes it
-        a criterion another solver can be held to and compared on.
-
-        ``accuracy="relative_residuals"`` (on a family compiled with it) awards
+        The default criterion, ``accuracy="relative_residuals"``, awards
         ``status`` from the relative primal and dual residuals of one exact
         subgradient pair built from the returned pair, with
         ``accuracy_criterion="relative_residuals"``.  It certifies the
         optimality conditions approximately and no objective value.
+
+        The option ``accuracy="objective_gap"`` (on a family compiled with it,
+        and the default where no residual pair applies) makes ``status``
+        ``"solved"`` only when a strict lower bound on the optimal objective
+        value is certified at the returned point AND the relative gap to the
+        primal value there meets ``tol``.  Either test names only the returned
+        pair and the problem data.  It does not mention this algorithm, its
+        metric, its step sizes or its iterate sequence, which is what makes it
+        a criterion another solver can be held to and compared on.
 
         ``accuracy="residual"`` restores the former default, in which
         ``status`` came from the relative prox-graph residual with the
@@ -1060,9 +1066,10 @@ class CompiledFamily:
         accuracy can be certified and ``status`` is ``"unverified"``: never
         ``"solved"``, and never a surrogate in place of the bound.
 
-        The total iteration budget is unchanged.  The existing block budget is
-        divided into segments, the gap is evaluated at each segment boundary,
-        and the run stops at the first point that meets it.
+        Under the certified gap, the total iteration budget is unchanged.  The
+        existing block budget is divided into segments, the gap is evaluated
+        at each segment boundary, and the run stops at the first point that
+        meets it.
 
         ``refine`` overrides the compiled refinement policy for this call
         (``False`` or ``"auto"``; None keeps ``compile(refine=...)``).  Under
@@ -1304,7 +1311,7 @@ class CompiledFamily:
                         accuracy_criterion=label, anchor_theta=theta,
                         **self._facts(x, y, d, status, iters, res))
 
-    # ---- the default acceptance criterion ---------------------------------
+    # ---- the certified-gap acceptance criterion ---------------------------
     _NO_CONTRACT_DETAIL = (
         "no objective accuracy was certified at the returned point: this family "
         "declares no exact conjugate-domain contract, so no strict lower bound on "
@@ -2313,10 +2320,11 @@ class CompiledFamily:
     def objective_bound(self, x, y, data=None, rounds=32, return_dual=False,
                         *, recover=True):
         """Strict lower bound on the optimal objective value, from a supplied
-        primal-dual point.  This is what the DEFAULT acceptance criterion
-        calls: `solve_instance` evaluates it along the run and accepts on it
-        (see :meth:`solve_instance`).  It remains callable directly to score
-        any point, including one another solver returned.
+        primal-dual point.  This is what the certified-gap criterion
+        (``accuracy="objective_gap"``) calls: `solve_instance` evaluates it
+        along the run and accepts on it (see :meth:`solve_instance`).  It
+        remains callable directly to score any point, including one another
+        solver returned.
 
         Returns a dict with ``objective_lower_bound``,
         ``objective_lower_bound_available``, ``objective_primal_value``,
@@ -2667,11 +2675,13 @@ def _diagonal_by_product(op):
 
 def _foldable_ridge(term):
     """The plain routing policy's fold candidate: an explicit nonsingular diagonal
-    least-squares term without an offset. An opaque operator is never inspected,
-    and the diagonal is read through a product only (_diagonal_by_product)."""
+    least-squares term without an offset. An opaque operator is never inspected:
+    the decision reads the class and the fact Diagonal declares about itself
+    (``nonsingular``), and the folded diagonal comes from one product
+    (_diagonal_by_product)."""
     return (type(term.op) is Diagonal and type(term.block) is SumSquares
             and term.offset_fn is None
-            and bool(jnp.all(_diagonal_by_product(term.op) != 0)))
+            and getattr(term.op, "nonsingular", None) is True)
 
 
 def _dual_term_lines(dual, dual_positions, blocks, slices):
@@ -3340,20 +3350,23 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     workspace budget in bytes (None: derived from the device, or the host,
     at the time of the stage).  ``Solution.refinement`` carries the record.
 
-    ``accuracy`` selects WHICH CRITERION AWARDS ``status``.  The default,
-    ``"objective_gap"``, accepts a point only when a strict lower bound on the
-    optimal objective value is certified there and the relative gap to the
-    primal value meets ``tol``.  ``"relative_residuals"`` accepts a point when
+    ``accuracy`` selects WHICH CRITERION AWARDS ``status``.  The default
+    (``accuracy=None``) is ``"relative_residuals"``, which accepts a point when
     the relative primal and dual residuals of one exact subgradient pair, built
     from the returned pair by one data-scaled prox per block, are both at most
     ``tol`` (``stopping.make_pair_residual_components``).  It needs only the
     operator products and the proxes, depends only on the returned pair and the
     data, and certifies no objective value.  It is the in-loop measure, so it is
-    selected here and not per call.  PDHG path only.  ``"residual"`` restores
-    the former behaviour, in which the relative prox-graph residual awarded
-    ``status``, kept for reproducing earlier runs.  A family that declares no exact
-    conjugate-domain contract cannot certify anything and reports
-    ``"unverified"`` under the default, never ``"solved"``.
+    selected here and not per call.  It applies on the PDHG path and on the CGLS
+    path without a ridge; where no residual pair applies (CGLS with a ridge, a
+    non-relative ``residual_norm``, online warm-up) the default is
+    ``"objective_gap"``.  The option ``"objective_gap"`` accepts a point only
+    when a strict lower bound on the optimal objective value is certified there
+    and the relative gap to the primal value meets ``tol``.  ``"residual"``
+    restores the former behaviour, in which the relative prox-graph residual
+    awarded ``status``, kept for reproducing earlier runs.  Under the certified
+    gap, a family that declares no exact conjugate-domain contract cannot
+    certify anything and reports ``"unverified"``, never ``"solved"``.
 
     ``gap_checks``, ``gap_check_growth`` and ``gap_check_first`` set the
     SCHEDULE on which the objective-gap criterion is evaluated along the
@@ -4596,9 +4609,9 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     # charged a componentwise envelope for the float64 transform. The domain is
     # never relaxed; float32 search trials are unchanged proposals.
     def _unique_frequency_subset(op):
-        host = np.asarray(op.idx)
-        return bool(host.size and np.all((host >= 0) & (host < op.n))
-                    and np.unique(host).size == host.size)
+        # The fact FFTMask declares about its own indices at construction
+        # (nonempty, unique, in [0, n)); the indices themselves are not read here.
+        return getattr(op, "unique_subset", None) is True
 
     _fft_l1_guard = (type(g_block) is L1 and bool(ops)
                      and all(type(op) is FFTMask and _unique_frequency_subset(op)
@@ -5106,9 +5119,9 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         out = report(x, y, data)
         return {k: float(v) for k, v in out.items()}
 
-    # ---- objective lower bound: the direction search.  This IS the default
-    # acceptance criterion's evaluator; `accuracy="residual"` is what keeps
-    # it off the solve path.
+    # ---- objective lower bound: the direction search.  This IS the certified-gap
+    # criterion's evaluator (accuracy="objective_gap"); under the default
+    # residual test it stays off the solve path.
     # Nothing below runs unless the caller asks for a bound.  The solve loop, the
     # residuals, the returned endpoint and ``report`` are untouched by it.
     #
@@ -5593,8 +5606,9 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     if (bound_capable_all and isinstance(g_block, NonNeg) and len(blocks) == 1
             and isinstance(blocks[0], NonNeg) and type(ops[0]) is Weighted
             and type(ops[0].base) is BinPack and tuple(slices[0]) == (0, m)):
-        _pw = np.asarray(ops[0].w)
-        if _pw.size and np.all(_pw == -1.0):
+        # The weight Weighted declares about itself (its common value, or None);
+        # w itself is not read here.
+        if getattr(ops[0], "constant_weight", None) == -1.0:
             _packing_ok = True
             _packing_op = ops[0].base
 
@@ -5645,7 +5659,8 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     if bound_capable_all and isinstance(g_block, NonNeg) and len(blocks) >= 2:
         _cand = [i for i, (b, op) in enumerate(zip(blocks, ops))
                  if type(b) is SumSquares and type(op) is Diagonal and tuple(op.shape) == (n, n)]
-        if len(_cand) == 1 and np.all(np.asarray(ops[_cand[0]].d) > 0):
+        # The sign Diagonal declares about itself (``positive``); d is not read here.
+        if len(_cand) == 1 and getattr(ops[_cand[0]], "positive", None) is True:
             _ridge_ok = True
             _ridge_index = _cand[0]
 

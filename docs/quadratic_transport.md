@@ -55,9 +55,12 @@ session after exhaustion. `close()` releases internal references and preserves
 all previously issued output arrays. Outputs are initially read-only NumPy
 arrays, not a tamper-proof security boundary. Reports and statistics are immutable.
 
-Every accepted return passes relative marginal, nonnegativity and objective
-bracket tests at **1e-3**. Optimization uses float32; assessment uses numerical
-float64, not rigorous interval bounds. The upper objective is evaluated on a
+By default (`accuracy=None`, the criterion `"relative_residuals"` since 0.3.9)
+a return is accepted when the relative primal and dual residuals of the
+stopping criterion are at most **1e-3**. With `accuracy="marginal_bracket"`,
+every accepted return instead passes relative marginal, nonnegativity and
+objective bracket tests at **1e-3**. Optimization uses float32; assessment uses
+numerical float64, not rigorous interval bounds. For the bracket test, the upper objective is evaluated on a
 feasible rounding of the raw plan; the raw returned plan must itself pass the
 marginal and nonnegativity tolerances. Maximizing potentials `u, v` give lower
 

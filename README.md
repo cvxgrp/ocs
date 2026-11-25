@@ -20,7 +20,9 @@ minimize    f_1(K_1 x + b_1) + ... + f_B(K_B x + b_B)
 
 with variable `x in R^n`. Each `K_i` is a linear operator, which OCS reaches
 only through the products `K_i x` and `K_i^T y`, so its matrix is never
-formed. Each `f_i` is a closed convex function from a library of proximal
+formed. The optional certified gap and the validation harness are the only
+parts that read the arrays of an operator stored explicitly, as
+[docs/guide.md](docs/guide.md#accuracy) describes. Each `f_i` is a closed convex function from a library of proximal
 blocks, and each `b_i` is a data vector. A problem family, with fixed
 operators and changing data, is compiled once and then solved for many
 instances, one at a time or as a batch. OCS uses the primal-dual hybrid

@@ -87,24 +87,28 @@ Operators are composed with `@`, `+`, and scalar multiplication.
 ## Proximal blocks
 
 Each term passed to `ocs.minimize` applies one block function to an affine
-expression `z = K x + b`. The metric is the most general scaling the block's
-proximal operator accepts.
+expression `z = K x + b`. The table gives the metric class the block declares
+(`scaling_class` in the code) and the most general metric its proximal
+operator accepts when one is declared with
+`compile(equilibrate="construct", metric_classes=...)` (see Scaling). The
+default equilibration uses a diagonal metric for a block whose class is
+diagonal or full, and a scalar metric for a scalar block.
 
-| Term | Block function of `z` | Metric |
-|---|---|---|
-| `equality(e)` | indicator of `z = 0` | diagonal |
-| `nonneg(e)` | indicator of `z >= 0` | diagonal |
-| `box(e, lo, hi)` | indicator of `lo <= z <= hi` | diagonal |
-| `l1(e, lam)` | `lam ||z||_1` | diagonal |
-| `least_squares(e)` | `(1/2) ||z||_2^2` | full |
-| `l2(e, lam)` | `lam ||z||_2` | full |
-| `group_l2(e, lam, group_size)` | `lam sum_g ||z_g||_2` | full |
-| `pinball(e, tau)` | `sum_i max(tau z_i, (tau - 1) z_i)` | diagonal |
-| `logistic(e)` | `sum_i log(1 + exp(z_i))` | diagonal |
-| `pwl(e, ...)` | separable convex piecewise-linear | diagonal |
-| `soc(e)` | indicator of `||w||_2 <= s`, where `z = (s, w)` | full |
-| `psd(e, k)` | indicator of `z`, as a `k x k` matrix, being PSD | full |
-| `exp_cone(e)`, `pow_cone(e)` | exponential and power cones | scalar |
+| Term | Block function of `z` | Declared class | Most general metric |
+|---|---|---|---|
+| `equality(e)` | indicator of `z = 0` | diagonal | diagonal |
+| `nonneg(e)` | indicator of `z >= 0` | diagonal | diagonal |
+| `box(e, lo, hi)` | indicator of `lo <= z <= hi` | diagonal | diagonal |
+| `l1(e, lam)` | `lam ||z||_1` | diagonal | diagonal |
+| `least_squares(e)` | `(1/2) ||z||_2^2` | full | full |
+| `l2(e, lam)` | `lam ||z||_2` | scalar | full |
+| `group_l2(e, lam, group_size)` | `lam sum_g ||z_g||_2` | scalar | full, one shape shared by the groups |
+| `pinball(e, tau)` | `sum_i max(tau z_i, (tau - 1) z_i)` | diagonal | diagonal |
+| `logistic(e)` | `sum_i log(1 + exp(z_i))` | diagonal | diagonal |
+| `pwl(e, ...)` | separable convex piecewise-linear | diagonal | diagonal |
+| `soc(e)` | indicator of `||w||_2 <= s`, where `z = (s, w)` | scalar | `spatial_full` (one term) or `automorphism` |
+| `psd(e, k)` | indicator of `z`, as a `k x k` matrix, being PSD | scalar | `automorphism` |
+| `exp_cone(e)`, `pow_cone(e)` | exponential and power cones | scalar | scalar |
 
 Each block is also a `ProxBlock` object, such as `ocs.NonNeg()`, whose method
 `with_linear_quadratic(d, e)` returns the block
@@ -113,13 +117,22 @@ from that of `f`. Exponential and power cone support is experimental.
 
 ## Accuracy
 
-OCS has one default stopping test and two options. All three are
-operator-pure. They reach the operator `K` only through its forward and
-adjoint products, and none of them forms, factors, or reads `K` entry by
-entry. The certified gap's rounding guard on a structured operator, such as a
-bin-packing or diagonal operator, also takes products with the entrywise
-absolute value of `K`, built from the arrays that define the operator. The
-options differ only in what they need from the block functions.
+OCS has one default stopping test and two options. On the default path,
+compiling a family and solving it with the residual test reach every
+operator `K` only through its forward and adjoint products, and no array of
+an operator is read: the routing reads an operator's class and the facts it
+declares about itself at construction (`Diagonal.nonsingular`,
+`Diagonal.positive`, `Weighted.constant_weight`, `FFTMask.unique_subset`,
+`FFTMask.contains_dc`, `well_conditioned`), and the fold of a diagonal
+least-squares term takes its diagonal from the product `K 1`. The certified
+gap is the opt-in exception. For an operator stored as explicit arrays
+(`Dense`, `Diagonal`, `Weighted` over `BinPack`, `FFTMask`, the transport
+marginal operator) its rounding guards and dual routes read those arrays,
+in float64, when a gap is evaluated, and an opaque operator is never
+inspected. `equilibrate="exact"` and `refine="auto"` square the entries of
+a `Dense` operator, and the validation harness `ocs.cvxpy_harness` forms the
+matrix. The options differ otherwise only in what they need from the block
+functions.
 
 **Default: the residual test.** At the returned point `x` and dual `y`, one
 proximal evaluation per block, at a step set by the point and the data, gives

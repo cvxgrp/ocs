@@ -108,7 +108,9 @@ def _fft_envelope(n, eps):
 
 class EqualityProjectedRoute:
     """One compiled family's route.  ``eligible`` is decided from exact host
-    facts (operator types, index set, grid shape); nothing numerical."""
+    facts (operator types, the facts FFTMask declares about its index set, grid
+    shape); nothing numerical.  The index set itself is read only when the route
+    first runs (``idx``), so compiling a family reads no operator data."""
 
     def __init__(self, fft_op, grad_op, lam, data_slice, tv_slice, n, m, params=None):
         self.params = dict(_settings if params is None else params)
@@ -120,12 +122,19 @@ class EqualityProjectedRoute:
         self.lam_declared = float(lam)
         self.lam = float(min(float(lam), float(np.float32(lam))))
         self.shape = (int(grad_op.D), int(grad_op.H), int(grad_op.W))
-        self.idx = np.asarray(jax.device_get(fft_op.idx)).astype(np.int64)
-        self.k = int(self.idx.size)
+        self._fft_op, self._idx = fft_op, None
+        self.k = int(fft_op.m)
         self.eligible, self.reason = self._check(fft_op, grad_op)
         self.sigma = (2.0 * math.sin(math.pi / (2.0 * max(self.shape)))
                       if max(self.shape) > 1 else float("nan"))
         self._compiled = {}
+
+    @property
+    def idx(self):
+        """The kept frequencies, read from the operator at the route's first use."""
+        if self._idx is None:
+            self._idx = np.asarray(jax.device_get(self._fft_op.idx)).astype(np.int64)
+        return self._idx
 
     # ---- exact host eligibility -------------------------------------------
     def _check(self, fft_op, grad_op):
@@ -136,9 +145,11 @@ class EqualityProjectedRoute:
             return False, "gradient output is not three components per voxel"
         if self.data_slice[1] - self.data_slice[0] != 2 * self.k or self.tv_slice[1] - self.tv_slice[0] != 3 * self.n:
             return False, "dual slices do not match the operators"
-        if self.k == 0 or np.any(self.idx < 0) or np.any(self.idx >= self.n) or np.unique(self.idx).size != self.k:
+        # The index-set facts FFTMask declares at construction (fft_op.n equals
+        # self.n here, by the first check).
+        if self.k == 0 or getattr(fft_op, "unique_subset", None) is not True:
             return False, "mask indices are not a unique subset of [0, n)"
-        if 0 in set(self.idx.tolist()):
+        if getattr(fft_op, "contains_dc", None) is not False:
             return False, "mask contains the DC frequency; the free-row anchor route applies"
         if max(self.shape) < 2:
             return False, "degenerate grid"

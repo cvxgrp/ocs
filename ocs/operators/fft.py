@@ -51,6 +51,12 @@ class FFTMask(LinearOperator):
         self.idx = idx
         self.n = n
         self.m = m
+        # Declared facts for the solver's routing, taken here from the operator's
+        # own indices so that the solver never reads idx: the indices are a
+        # nonempty unique subset of [0, n), and whether they keep the DC term.
+        self.unique_subset = bool(host_idx.size and np.all((host_idx >= 0) & (host_idx < n))
+                                  and np.unique(host_idx).size == host_idx.size)
+        self.contains_dc = bool(np.any(host_idx == 0))
 
     def matvec(self, x):
         # Preserve the previous behavior for complex inputs and indices outside
