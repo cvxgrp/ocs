@@ -2,6 +2,10 @@
 
 ## 0.3.9 (2026-11-18)
 
+- 2026-11-25, before the first upload: the plain routing policy's fold of a declared `Diagonal` least-squares term
+  into the primal step takes the diagonal from one forward product, `K 1`, instead of the operator's stored array,
+  so the default path reaches every operator only through its products. For `Diagonal`, `matvec(x) = d * x`, so the
+  folded term and every returned point are unchanged bit for bit (checked on six fold-taking instances on the CPU).
 - 2026-11-20, before the first upload: the streaming imaging executor (`ocs.solver.imaging_streamed.StreamingImaging`)
   takes a supplied primal start, `solve(x0=...)`, a finite real vector of the volume's entries used for the iterate and
   its extrapolation with zero duals, as the measurement-derived start of the paper's billion-voxel solve; without

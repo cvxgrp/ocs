@@ -2658,11 +2658,20 @@ FOLD_POLICY = (
     "supplied steps and metrics bind to the terms as declared")
 
 
+def _diagonal_by_product(op):
+    """The diagonal of a declared Diagonal operator, taken from one forward product,
+    K 1, so the operator is touched only through its products. For Diagonal,
+    matvec(x) = d * x, and d * 1 = d exactly, so the result equals op.d bit for bit."""
+    return op.matvec(jnp.ones((op.shape[1],), jnp.float32))
+
+
 def _foldable_ridge(term):
     """The plain routing policy's fold candidate: an explicit nonsingular diagonal
-    least-squares term without an offset. An opaque operator is never inspected."""
+    least-squares term without an offset. An opaque operator is never inspected,
+    and the diagonal is read through a product only (_diagonal_by_product)."""
     return (type(term.op) is Diagonal and type(term.block) is SumSquares
-            and term.offset_fn is None and bool(jnp.all(term.op.d != 0)))
+            and term.offset_fn is None
+            and bool(jnp.all(_diagonal_by_product(term.op) != 0)))
 
 
 def _dual_term_lines(dual, dual_positions, blocks, slices):
@@ -3634,7 +3643,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
             fold_candidate_position = dual_positions[fold_candidate]
             if not explicit_metric_mapping:
                 t = dual[fold_candidate]
-                g_block = t.block.precomposed(a=t.op.d)
+                g_block = t.block.precomposed(a=_diagonal_by_product(t.op))
                 dual.pop(fold_candidate)
                 folded_term_position = dual_positions.pop(fold_candidate)
                 folded_diagonal_quadratic = True
