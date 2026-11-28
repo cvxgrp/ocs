@@ -2,6 +2,11 @@
 
 ## 0.3.9 (2026-11-18)
 
+- 2026-11-28, before the first upload: the fused flow kernel (`ocs.variants.FlowKernel`) and the experimental
+  Pallas kernels (`ocs.experimental.binpack_kernel`, `ocs.experimental.flow_step`) run on the RTX 5090. JAX 0.11.1's
+  Pallas/Triton table omits that card (SM 12.0) and refused to lower them ("No supported GPU devices found"); each
+  now registers it through `ocs.transport._pallas_compat.ensure_pallas_device` before compiling, as the transport
+  kernels already did. Every other device keeps JAX's own behavior, and interpreted kernels are untouched.
 - 2026-11-25, before the first upload: compiling and solving a family on the default path reads no operator's
   arrays. The solver applies every operator only through `matvec` and `rmatvec`, and its routing reads only an
   operator's class and the facts the operator declares about itself at construction: `Diagonal.nonsingular` and

@@ -132,6 +132,9 @@ def flow_step(spec, *, interpret=False, max_tile=1024):
     compiled family's blocks and steps.  Raises ValueError on any other form."""
     from jax.experimental import pallas as pl
     from jax.experimental.pallas import triton as plgpu
+    if not interpret:
+        from ..transport._pallas_compat import ensure_pallas_device
+        ensure_pallas_device(jax.devices()[0])      # the RTX 5090, missing from JAX 0.11.1's table
 
     kinds = [(type(op), type(blk)) for op, blk in zip(spec.ops, spec.blocks)]
     if (kinds != [(Diagonal, SumSquares), (MultiCommodityFlow, Equality), (CommoditySum, PiecewiseLinearConvex)]

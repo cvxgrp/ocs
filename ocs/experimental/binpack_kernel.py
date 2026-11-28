@@ -58,6 +58,9 @@ def binpack_kernel(op, *, interpret=False, entries=4096, num_warps=4):
     """Give a BinPack instance the kernels as its two products, and return it."""
     from jax.experimental import pallas as pl
     from jax.experimental.pallas import triton as plgpu
+    if not interpret:
+        from ..transport._pallas_compat import ensure_pallas_device
+        ensure_pallas_device(jax.devices()[0])      # the RTX 5090, missing from JAX 0.11.1's table
     tasks, bins, resources = op.I, op.B, op.R
     br, bc = tiles(tasks, bins, entries)
     nr, nc = (tasks + br - 1) // br, (bins + bc - 1) // bc

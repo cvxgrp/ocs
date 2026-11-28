@@ -78,3 +78,16 @@ import ocs.transport
 assert 'cupy' not in sys.modules
 assert 'ocs.transport._pallas_compat' not in sys.modules
 """], check=True)
+
+
+def test_flow_kernel_registers_the_5090_before_compiling(registry, monkeypatch):
+    # ocs.variants.FlowKernel builds its pass with make_primal_pass; on a 5090 the card must be
+    # registered before the kernel is lowered, and an interpreted pass must leave the table alone.
+    import jax
+    import numpy as np
+    from ocs.solver.flow_kernel import make_primal_pass
+    monkeypatch.setattr(jax, "devices", lambda *a: [device()])
+    make_primal_pass(4, 3, np.float32, interpret=True)
+    assert registry.registry == {}
+    make_primal_pass(4, 3, np.float32)
+    assert registry.registry[KIND]().compute_capability == 120

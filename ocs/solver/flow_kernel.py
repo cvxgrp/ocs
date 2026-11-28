@@ -141,6 +141,11 @@ def make_primal_pass(m, n, dtype, *, rho=1.9, emit_xh=False, num_warps=None, int
                      warm_mu=False, variant="full"):
     """f(xr, Q, P, tail, head, caps, tw) -> (xr_new, P_new[, x_hat]); xr and P are updated in place.
     With warm_mu: f(xr, Q, P, mu, tail, head, caps, tw) -> (xr_new, P_new[, x_hat], mu_new)."""
+    if not interpret:
+        # JAX 0.11.1's Pallas/Triton table omits the RTX 5090 (SM 12.0) and refuses to lower the
+        # kernel there; register it as the transport kernels do (no-op on every other device).
+        from ..transport._pallas_compat import ensure_pallas_device
+        ensure_pallas_device(jax.devices()[0])
     block = int(pl.next_power_of_2(n))
     eps = float(np.finfo(np.dtype(dtype)).eps)
     margin = 1.0 - 2.0 * eps * (np.ceil(np.log2(n + 1)) + 2.0)    # CappedSimplex.prox's shrink margin
