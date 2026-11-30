@@ -125,14 +125,22 @@ declares about itself at construction (`Diagonal.nonsingular`,
 `Diagonal.positive`, `Weighted.constant_weight`, `FFTMask.unique_subset`,
 `FFTMask.contains_dc`, `well_conditioned`), and the fold of a diagonal
 least-squares term takes its diagonal from the product `K 1`. The certified
-gap is the opt-in exception. For an operator stored as explicit arrays
-(`Dense`, `Diagonal`, `Weighted` over `BinPack`, `FFTMask`, the transport
-marginal operator) its rounding guards and dual routes read those arrays,
-in float64, when a gap is evaluated, and an opaque operator is never
-inspected. `equilibrate="exact"` and `refine="auto"` square the entries of
-a `Dense` operator, and the validation harness `ocs.cvxpy_harness` forms the
-matrix. The options differ otherwise only in what they need from the block
-functions.
+gap is the opt-in exception. It is evaluated under
+`accuracy="objective_gap"`, by `certificate()`, `objective_bound()`,
+`validate()` and `report_text()`, by a solve given an anchor that moves the
+point, and at every check of `variant="pdhg_admm"`. For an operator stored as
+explicit arrays (`Dense`, `Diagonal`, `Weighted` over `BinPack`, `FFTMask`)
+its rounding guards and dual routes read those arrays in float64. For the
+transport marginal operator, which stores no arrays, and for the no-DC
+imaging family they use the operator's known structure, including a
+Fourier-symbol preconditioner. An opaque operator is never inspected.
+Three other options read operator data: `equilibrate="exact"` squares the
+entries of `Dense` and `Diagonal` operators, `refine="auto"` squares them and
+builds the support graph of a transport marginal operator, and
+`iteration_kernel=ocs.experimental.flow_step` reads the diagonal and the
+sparse arrays of the flow incidence. The validation harness
+`ocs.cvxpy_harness` forms the matrix. The options differ otherwise only in
+what they need from the block functions.
 
 **Default: the residual test.** At the returned point `x` and dual `y`, one
 proximal evaluation per block, at a step set by the point and the data, gives
