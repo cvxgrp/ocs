@@ -30,6 +30,27 @@ The same example with its checks, a batch of instances, and the certified gap
 is `examples/hello_world.py
 <https://github.com/cvxgrp/ocs/blob/main/examples/hello_world.py>`_.
 
+CVXPY
+-----
+
+Importing ``ocs.cvxpy_mf`` adds the solve method ``"OCS"`` to CVXPY, so a
+problem written in CVXPY is solved with OCS without forming its constraint
+matrix.
+
+.. code-block:: python
+
+   import cvxpy as cp
+   import numpy as np
+   import ocs.cvxpy_mf
+
+   x = cp.Variable(3)
+   prob = cp.Problem(cp.Minimize(cp.sum_squares(x - np.array([-1.0, 2.0, 3.0]))), [x >= 0])
+   prob.solve(method="OCS", tol=1e-3)
+   print(prob.status, x.value)   # optimal [0. 2. 3.]
+
+How the method works, what it writes back, and the cones it handles are in
+:ref:`guide:CVXPY`.
+
 Accuracy
 --------
 

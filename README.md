@@ -83,9 +83,11 @@ result of a small solve on it, with a one-line verdict.
 
 The native interface is Python (operators, proximal blocks, and
 `ocs.minimize`), as in the [hello world](https://www.cvxgrp.org/ocs/examples/).
-`ocs.cvxpy_mf` solves a [CVXPY](https://www.cvxpy.org/) problem without forming
-its constraint matrix, and `ocs.cvxpy_harness` checks small problems against a
-reference solver. Both need `pip install "ocsolver[validation]"`.
+In [CVXPY](https://www.cvxpy.org/), `import ocs.cvxpy_mf` adds the solve method
+`"OCS"`, and `problem.solve(method="OCS")` hands the problem to OCS before CVXPY
+stuffs its constraint matrix, so that matrix is never formed and no CVXPY file
+changes. `ocs.cvxpy_harness` checks small problems against a reference solver.
+Both need `pip install "ocsolver[validation]"`.
 
 ## Project Structure
 

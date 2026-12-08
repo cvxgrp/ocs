@@ -86,8 +86,9 @@ Features
   second-order, semidefinite, exponential, and power cones, the l1, l2, and
   group l2 norms, least squares, the pinball and logistic losses, and
   separable piecewise-linear functions.
-* **CVXPY**: ``ocs.cvxpy_mf`` solves a CVXPY problem without forming its
-  constraint matrix, see :ref:`guide:Interfaces`.
+* **CVXPY**: after ``import ocs.cvxpy_mf``, ``problem.solve(method="OCS")``
+  solves a CVXPY problem with OCS, without forming its constraint matrix
+  and without changing CVXPY, see :ref:`guide:CVXPY`.
 * **Free and open source**: distributed under the
   `Apache 2.0 license <https://github.com/cvxgrp/ocs/blob/main/LICENSE>`_.
 
