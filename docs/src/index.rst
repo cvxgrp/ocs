@@ -8,7 +8,7 @@
 
 .. rst-class:: ocs-tagline
 
-**A scalable, fast, high throughput GPU solver.**
+**A scalable, fast, high-throughput GPU solver.**
 
 OCS (Operator-native Convex Solver) is a numerical optimization package for
 solving large-scale convex problems on GPUs, in which each linear operator is
