@@ -228,7 +228,46 @@ the first use.
 ## Interfaces
 
 The native interface is the one above: operators, proximal blocks, and `ocs.minimize`.
-`ocs.cvxpy_mf` solves a CVXPY problem without forming its constraint matrix.
+
+### CVXPY
+
+Importing `ocs.cvxpy_mf` registers the solve method `"OCS"` with CVXPY, through
+CVXPY's public `Problem.register_solve`, so a problem written in CVXPY is solved
+with OCS by `problem.solve(method="OCS")`.
+
+```python
+import cvxpy as cp
+import numpy as np
+import ocs.cvxpy_mf
+
+x = cp.Variable(3)
+prob = cp.Problem(cp.Minimize(cp.sum_squares(x - np.array([-1.0, 2.0, 3.0]))), [x >= 0])
+prob.solve(method="OCS", tol=1e-3)
+print(prob.status, x.value)   # optimal [0. 2. 3.]
+```
+
+CVXPY calls the method before it builds a solving chain. The method applies
+CVXPY's own reductions up to cone lowering and passes the cone-lowered problem
+to OCS, so CVXPY's matrix stuffing never runs and the constraint matrix is
+never formed. Each constraint's expression tree becomes a forward and adjoint
+product. No CVXPY file is modified.
+
+The method writes back what `problem.solve()` writes back: the status, the
+value, the values of the variables, the dual values of the constraints, and
+`problem.solver_stats`. `problem.solution.attr` carries the OCS fields, such as
+`ocs_status` and `ocs_accuracy_criterion`. Keywords other than `verbose` and
+`warm_start` go to `compile`, for example `tol`, `accuracy`, and `max_blocks`.
+The compiled family is kept with the problem, so a later solve with the same
+keywords, after parameters change value, reuses it. A parameter that multiplies
+the variable inside a constraint changes the operator, and such a problem is
+compiled again on every solve with the current values of its parameters. For
+many instances of one family, `ocs.cvxpy_mf.compile_mf` returns the compiled
+family itself, for `solve_instance` and `solve_many`.
+
+The method handles zero, nonnegative, second-order, semidefinite, exponential,
+and power cones. It refuses the perspective atom on stock CVXPY, which
+canonicalizes a perspective through an auxiliary stuffed problem.
+
 `ocs.cvxpy_harness` does form the matrix, and is used only to check small
-problems against a reference solver. Both need the `validation` extra,
-`pip install "ocsolver[validation]"`.
+problems against a reference solver. Both CVXPY routes need the `validation`
+extra, `pip install "ocsolver[validation]"`.

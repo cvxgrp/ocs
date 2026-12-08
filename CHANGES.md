@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased
+
+- 2026-12-08: `problem.solve(method="OCS")` solves a CVXPY problem with OCS on stock CVXPY. Importing
+  `ocs.cvxpy_mf` registers the method through CVXPY's public `Problem.register_solve`, so no CVXPY file is
+  modified. The method cone-lowers the problem with CVXPY's own reductions and passes it to OCS before matrix
+  stuffing, the route of `ocs.cvxpy_mf.solve_mf`, so the constraint matrix is never formed. It writes back the
+  status, the value, the primal and dual values, `problem.solution`, and `problem.solver_stats`, and it keeps the
+  compiled family with the problem, so a solve after parameters change value reuses it. tests/test_cvxpy_method.py
+  checks that no matrix-stuffing reduction, matrix constructor, or solve path of CVXPY runs, and compares values,
+  points, and duals with Clarabel and SCS.
+
 ## 0.3.9 (2026-11-18)
 
 - 2026-12-08, before the first upload: documentation site in docs/src (Sphinx with the Read the Docs theme, laid

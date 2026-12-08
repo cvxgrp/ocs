@@ -17,12 +17,13 @@ def certified_gap_default(monkeypatch, request):
     files make their assertions about the certified gap, which was the
     default when they were written, so they compile with it unless a call
     names another criterion.  ``test_relative_residuals.py``,
-    ``test_stopping_scale.py`` and ``test_variants.py`` test the new default
+    ``test_stopping_scale.py``, ``test_variants.py``, and ``test_cvxpy_method.py`` test the new default
     and are not pinned.
     ``residual_criterion`` below wraps this pin, so files marked with it still
     compile with ``"residual"``.
     """
-    if request.module.__name__.endswith(("test_relative_residuals", "test_stopping_scale", "test_variants")):
+    if request.module.__name__.endswith(("test_relative_residuals", "test_stopping_scale", "test_variants",
+                                         "test_cvxpy_method")):
         return None
     original = _compile_module.compile_family
 
