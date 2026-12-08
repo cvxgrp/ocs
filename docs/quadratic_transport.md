@@ -2,10 +2,10 @@
 
 `ocs.transport.PreparedQuadraticOT` is an opt-in NVIDIA GPU solver for
 
-\[
+$$
 \min_{X\geq0,\ X\mathbf1=p,\ X^T\mathbf1=q}
 \langle C,X\rangle+\frac{\mu}{2}\|X\|_F^2.
-\]
+$$
 
 It uses strongly convex Chambolle–Pock, input-derived algebraic dual centering
 and a fused Pallas update. It does not call a competing OT solver or change the
@@ -64,9 +64,9 @@ numerical float64, not rigorous interval bounds. For the bracket test, the upper
 feasible rounding of the raw plan; the raw returned plan must itself pass the
 marginal and nonnegativity tolerances. Maximizing potentials `u, v` give lower
 
-\[
+$$
 p^Tu+q^Tv-\frac{1}{2\mu}\|[u\mathbf1^T+\mathbf1v^T-C]_+\|_F^2.
-\]
+$$
 
 Screening occurs every 100 updates and at the final cap. The default cap is
 20,000 updates. A complete check alone awards accuracy. Failure raises

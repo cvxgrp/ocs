@@ -2,6 +2,14 @@
 
 ## 0.3.9 (2026-11-18)
 
+- 2026-12-08, before the first upload: documentation site in docs/src (Sphinx with the Read the Docs theme, laid
+  out like the SCS site), built and published to the gh-pages branch by .github/workflows/docs.yml on a push to
+  main. Its pages are the front page, installation, examples, the user guide and the transport guide (docs/guide.md
+  and docs/quadratic_transport.md, included so they stay the single source, the latter now writing its two
+  displays between `$$` so that GitHub and the site render them), help, and citing. README.md
+  follows the layout of the SCS readme: logo, overview, features, installation with a table of the environment
+  variables, interfaces, project structure, and license. The hello world, the stopping tests in brief, and the bug
+  report instructions moved to the documentation. The logo files are in docs/src/_static. Documentation only.
 - 2026-11-28, before the first upload: the fused flow kernel (`ocs.variants.FlowKernel`) and the experimental
   Pallas kernels (`ocs.experimental.binpack_kernel`, `ocs.experimental.flow_step`) run on the RTX 5090. JAX 0.11.1's
   Pallas/Triton table omits that card (SM 12.0) and refused to lower them ("No supported GPU devices found"); each

@@ -1,0 +1,142 @@
+/* OCS theme on sphinx_rtd_theme, laid out like the SCS docs theme
+ * (scs_theme.css) with the colors of the OCS logo:
+ * ink #0F1729 (the ring and the letters) and blue #1D4BD7 (the dot). */
+@import url(https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap);
+
+:root {
+    --ocs-ink: #0F1729;
+    --ocs-blue: #1D4BD7;
+    --ocs-blue-dark: #163AA8;
+    --ocs-side: #F3F4F7;      /* a neutral with a slight blue bias */
+    --ocs-rule: #E1E4EB;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    font-family: "Inter", "Helvetica Neue", Arial, sans-serif;
+    font-weight: 600;
+    color: var(--ocs-ink);
+}
+
+body {
+    font-family: "Inter", "Helvetica Neue", Arial, sans-serif;
+    color: var(--ocs-ink);
+}
+
+/* no box shadow on buttons */
+.btn {
+    font-weight: normal;
+    font-family: "Inter", "Helvetica Neue", Arial, sans-serif;
+    box-shadow: none;
+}
+
+.wy-side-nav-search {
+    background-color: var(--ocs-side);
+    padding-top: 1.4em;
+}
+
+.wy-side-nav-search .wy-dropdown > a img.logo,
+.wy-side-nav-search > a img.logo {
+    width: 170px;
+    max-width: 85%;
+}
+
+.wy-nav-side {
+    background: var(--ocs-side);
+}
+
+.wy-side-nav-search > div.version {
+    color: var(--ocs-ink);
+}
+
+.wy-side-nav-search input[type=text] {
+    border-color: var(--ocs-rule);
+}
+
+.wy-nav-top {
+    color: var(--ocs-ink);
+    background-color: var(--ocs-side);
+}
+
+.wy-nav-top i {
+    color: var(--ocs-blue);
+}
+
+.wy-menu-vertical a:hover {
+    background: var(--ocs-blue);
+    color: #FFFFFF;
+}
+
+/* override table width restrictions */
+.wy-table-responsive table td, .wy-table-responsive table th {
+    white-space: normal;
+}
+
+.wy-table-responsive {
+    margin-bottom: 24px;
+    max-width: 100%;
+    overflow: auto;
+}
+
+.wy-nav-content-wrap, .wy-menu li.current > a {
+    background-color: var(--ocs-side);
+}
+
+/* Link styling */
+a, a:visited, a:focus {
+    color: var(--ocs-blue);
+    text-decoration: none;
+}
+a:hover, a:active {
+    color: var(--ocs-blue-dark);
+    text-decoration: underline;
+}
+
+.wy-side-nav-search > a {
+    color: var(--ocs-ink);
+}
+.wy-nav-top a {
+    color: var(--ocs-ink);
+}
+
+/* Navigation bar text */
+.wy-menu-vertical header, .wy-menu-vertical p.caption {
+    color: var(--ocs-ink);
+    font-weight: 600;
+}
+
+.wy-menu-vertical a {
+    color: var(--ocs-ink);
+}
+
+/* The tagline under the wordmark on the front page */
+p.ocs-tagline, .ocs-tagline p {
+    text-align: center;
+    font-size: 1.15em;
+    margin: 1.1em 0 1.8em;
+    letter-spacing: 0.01em;
+    text-wrap: balance;
+}
+
+/* the symbols column of the variable and data tables stays on one line */
+table.ocs-data td:first-child {
+    white-space: nowrap;
+}
+
+/* a wide display scrolls inside itself on a phone, never the page */
+div.math {
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-width: 100%;
+}
+
+/* inline code in the ink color rather than the theme's red */
+.rst-content code.literal, .rst-content tt.literal {
+    color: var(--ocs-ink);
+    background: #F1F3F8;
+    border-color: var(--ocs-rule);
+}
+
+/* a little wider than the theme default (800px) so code and tables fit */
+.wy-nav-content {
+    max-width: 1000px;
+}

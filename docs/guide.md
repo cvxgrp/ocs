@@ -1,10 +1,10 @@
 # OCS guide
 
-This guide holds the parts of the former README that go beyond the hello
-world: a second example, the variants of the algorithm, batches, the built-in
-operators, the proximal blocks, the stopping tests in full, the scaling, and
-the interfaces. The README has the installation, the hello world, and the
-project structure.
+This guide goes beyond the hello world: a second example, the variants of the
+algorithm, batches, the built-in operators, the proximal blocks, the stopping
+tests in full, the scaling, and the interfaces. The installation and the
+hello world are on the Install and Examples pages of the documentation
+(docs/src), and the README has the project structure.
 
 ## Example: bounded least squares
 
@@ -99,14 +99,14 @@ diagonal or full, and a scalar metric for a scalar block.
 | `equality(e)` | indicator of `z = 0` | diagonal | diagonal |
 | `nonneg(e)` | indicator of `z >= 0` | diagonal | diagonal |
 | `box(e, lo, hi)` | indicator of `lo <= z <= hi` | diagonal | diagonal |
-| `l1(e, lam)` | `lam ||z||_1` | diagonal | diagonal |
-| `least_squares(e)` | `(1/2) ||z||_2^2` | full | full |
-| `l2(e, lam)` | `lam ||z||_2` | scalar | full |
-| `group_l2(e, lam, group_size)` | `lam sum_g ||z_g||_2` | scalar | full, one shape shared by the groups |
+| `l1(e, lam)` | `lam \|\|z\|\|_1` | diagonal | diagonal |
+| `least_squares(e)` | `(1/2) \|\|z\|\|_2^2` | full | full |
+| `l2(e, lam)` | `lam \|\|z\|\|_2` | scalar | full |
+| `group_l2(e, lam, group_size)` | `lam sum_g \|\|z_g\|\|_2` | scalar | full, one shape shared by the groups |
 | `pinball(e, tau)` | `sum_i max(tau z_i, (tau - 1) z_i)` | diagonal | diagonal |
 | `logistic(e)` | `sum_i log(1 + exp(z_i))` | diagonal | diagonal |
 | `pwl(e, ...)` | separable convex piecewise-linear | diagonal | diagonal |
-| `soc(e)` | indicator of `||w||_2 <= s`, where `z = (s, w)` | scalar | `spatial_full` (one term) or `automorphism` |
+| `soc(e)` | indicator of `\|\|w\|\|_2 <= s`, where `z = (s, w)` | scalar | `spatial_full` (one term) or `automorphism` |
 | `psd(e, k)` | indicator of `z`, as a `k x k` matrix, being PSD | scalar | `automorphism` |
 | `exp_cone(e)`, `pow_cone(e)` | exponential and power cones | scalar | scalar |
 

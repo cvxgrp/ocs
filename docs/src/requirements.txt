@@ -1,0 +1,11 @@
+# Pinned so that the published docs are reproducible. Bump deliberately, and
+# rebuild with `make html` (which passes -W) to catch new warnings before they
+# reach the site. Sphinx 9.1.1 is the newest release for Python 3.12.
+#
+# docs.yml installs from this file, so keep it as the single source of truth.
+sphinx==9.1.1
+sphinx-rtd-theme==3.1.0
+myst-parser==5.2.0
+docutils==0.22.4
+markdown-it-py==4.3.0
+mdit-py-plugins==0.7.0

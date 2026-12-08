@@ -1,7 +1,8 @@
 """Small installed-package example: operator input and compile-once batches.
 
-The first solve below is the hello world of README.md, here with its checks, a
-batch, and the certified gap; no repository data are needed.
+The first solve below is the hello world of the documentation
+(docs/src/examples), here with its checks, a batch, and the certified gap.
+No repository data are needed.
 
 WHAT ``solved`` MEANS HERE.  Since 0.3.9 the default stopping criterion is
 the relative residuals: one proximal evaluation per block, at a step set by

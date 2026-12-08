@@ -1,0 +1,35 @@
+name: Docs
+
+on:
+  push:
+    branches:
+      - main
+  # Build (but do not deploy) on pull requests, so that changes to the docs or
+  # to the docs build are checked before they reach main and the published site.
+  pull_request:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install Python dependencies
+        run: |
+          pip install -r docs/src/requirements.txt
+      - name: Build docs
+        run: |
+          cd docs/src && make html && touch _build/html/.nojekyll
+      # Deploying needs a writable GITHUB_TOKEN, which forks do not get by
+      # default, so the deploy runs only on a push to the canonical repo. On
+      # pull requests and on forks the job stops after the build above.
+      - name: Deploy
+        if: github.event_name == 'push' && github.repository == 'cvxgrp/ocs'
+        uses: JamesIves/github-pages-deploy-action@v4.9.0
+        with:
+          branch: gh-pages  # The branch the action deploys to.
+          folder: docs/src/_build/html  # The folder the action deploys.

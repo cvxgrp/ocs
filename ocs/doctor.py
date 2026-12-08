@@ -6,7 +6,7 @@
 The report names the OCS, JAX and jaxlib versions, the JAX platform and its
 devices, the CUDA driver and GPU model and memory when ``nvidia-smi`` is on the
 path, the CPU count, the ``OCS_DEVICE`` setting and the compile-cache
-directory.  The smoke solve is the README's hello world, a three-variable
+directory.  The smoke solve is the documentation's hello world, a three-variable
 nonnegative least squares, run on the device JAX picked: it reports the first
 call (which includes compilation), the median of three warm calls, the status
 and the residual.  The verdict is ``passed`` when that solve returns

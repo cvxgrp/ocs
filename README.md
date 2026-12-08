@@ -1,125 +1,110 @@
-# OCS: Operator-native Convex Solver
+<h1 align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/src/_static/ocs_wordmark_dark.svg">
+  <img src="docs/src/_static/ocs_wordmark.svg" alt="OCS" width="450">
+</picture>
+</h1>
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-online-brightgreen?logo=read-the-docs&style=flat)](https://www.cvxgrp.org/ocs/)
 
-OCS is a numerical optimization package for solving large-scale convex
-problems on GPUs, in which each linear operator is given only as a function.
-The current version is `0.3.9`.
+OCS (`operator-native convex solver`) is a numerical optimization package for
+solving large-scale convex problems on GPUs, in which each linear operator is
+given only as a function. The current version is `0.3.9`.
 
-The full documentation is in [docs/guide.md](docs/guide.md).
+The full documentation is available [here](https://www.cvxgrp.org/ocs/).
 
-If you wish to cite OCS, see [Citing](#citing).
+If you wish to cite OCS, see [here](https://www.cvxgrp.org/ocs/citing/).
 
 ## Overview
 
 OCS solves problems of the form
 
-```
+```text
 minimize    f_1(K_1 x + b_1) + ... + f_B(K_B x + b_B)
 ```
 
 with variable `x in R^n`. Each `K_i` is a linear operator, which OCS reaches
-only through the products `K_i x` and `K_i^T y`, so its matrix is never
-formed. The optional certified gap and the validation harness are the only
-parts that read the arrays of an operator stored explicitly, as
-[docs/guide.md](docs/guide.md#accuracy) describes. Each `f_i` is a closed convex function from a library of proximal
-blocks, and each `b_i` is a data vector. A problem family, with fixed
-operators and changing data, is compiled once and then solved for many
-instances, one at a time or as a batch. OCS uses the primal-dual hybrid
-gradient method (PDHG) with a matrix-free equilibration, and it accepts a
-point when the relative residuals of an exact subgradient pair are within
-the tolerance, or, as an option, when a certified objective gap is.
+only through the products `K_i x` and `K_i^T y`, so its matrix is never formed.
+Each `f_i` is a closed convex function from a library of proximal blocks, and
+each `b_i` is a data vector. It uses the primal-dual hybrid gradient method
+(PDHG) with a matrix-free equilibration.
 
 **Supported blocks:** linear equalities and inequalities, boxes, second-order,
 semidefinite, exponential, and power cones, the l1, l2, and group l2 norms,
 least squares, the pinball and logistic losses, and separable piecewise-linear
 functions.
 
+## Features
+
+- Operators given as functions (`matvec` and `rmatvec`, or JAX-linear)
+- No operator array is read on the default path (opt-in exceptions are in
+  [docs/guide.md](docs/guide.md#accuracy))
+- Compile a family once, then solve many instances, alone or as a GPU batch
+- Matrix-free equilibration, with richer per-term metrics on request
+- Residual stopping test by default, certified objective gap as an option
+- Variants: plain PDHG (default), Halpern, PDHG followed by ADMM, and streaming
+- Fourier, wavelet, blur, gradient, transport, Kronecker, and flow operators
+- Single precision on NVIDIA GPUs through JAX, small problems on a CPU
+- Apache 2.0 licensed
+
 ## Installation
 
 OCS requires Python 3.12 and JAX 0.11.1. On an NVIDIA GPU, run
 
-```
+```bash
 pip install "jax[cuda12]==0.11.1"
 pip install ocsolver
 ```
 
-and import it as `ocs`. For small problems on a CPU, install `jax==0.11.1`
-in place of `jax[cuda12]==0.11.1`. This release was tested on NVIDIA
-A100-SXM4-80GB GPUs. To install from source,
+and import it as `ocs`. For small problems on a CPU, install `jax==0.11.1` in
+place of `jax[cuda12]==0.11.1`. This release was tested on NVIDIA
+A100-SXM4-80GB GPUs. To install from source and run the tests,
 
-```
+```bash
 git clone https://github.com/cvxgrp/ocs.git
 pip install ./ocs
+cd ocs && python -m pytest tests
 ```
 
-## Verifying the installation
+`python -m ocs.doctor` prints the versions, the device JAX found, and the
+result of a small solve on it, with a one-line verdict.
 
-```
-python -m ocs.doctor
-```
+### Environment Variables
 
-prints the versions, the device JAX found, and the result of a small solve on
-it, with a one-line verdict. `OCS_DEVICE=cpu` hides the GPU and `OCS_DEVICE=gpu`
-asks for it; `ocs.use_device("cpu")` does the same from Python before the first
-array is created. OCS turns on JAX's persistent compilation cache under
-`~/.cache/ocs/jax_cache` (or `$OCS_CACHE_DIR`), so a second process with the
-same program shapes skips the compile; `OCS_COMPILE_CACHE=0` turns it off.
-
-## Hello world
-
-The following code minimizes `(1/2)||Kx - b||_2^2` subject to `x >= 0`, with
-`K = diag(1, 2, 3)` given as a function.
-
-```python
-import jax.numpy as jnp
-import ocs
-
-weights = jnp.array([1.0, 2.0, 3.0])
-K = ocs.LinearOperator.from_forward(lambda v: weights * v, n=3, m=3)
-x = ocs.Variable(3)
-family = ocs.minimize([ocs.nonneg(x), ocs.least_squares(K @ x - ocs.Parameter("b"))])
-compiled = family.compile(tol=1e-3)
-sol = compiled.solve_instance({"b": jnp.array([-1.0, 2.0, 3.0])})
-print(sol.status, sol.x)   # solved [0. 1. 1.]
-```
-
-`from_forward` builds the adjoint of a JAX-linear function by automatic
-differentiation. A subclass of `ocs.LinearOperator` can instead supply
-`matvec` and `rmatvec` directly. The same example with its checks, a batch of
-instances, and the certified gap is
-[examples/hello_world.py](examples/hello_world.py).
-
-## Accuracy
-
-By default a point is accepted when the relative primal and dual residuals of
-an exact subgradient pair, built from the returned point by one proximal
-evaluation per block, are at most `tol`. The option
-`compile(accuracy="objective_gap")` accepts instead on a certified relative
-gap between the objective and a dual lower bound. `sol.status` is `solved`
-when the selected test passed, and `sol.accuracy_criterion` names the test.
-The default tolerance is `tol=1e-3`. The tests are described in full in
-[docs/guide.md](docs/guide.md#accuracy).
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `OCS_DEVICE` | `auto` | `gpu` or `cpu` (never overrides `JAX_PLATFORMS`) |
+| `OCS_COMPILE_CACHE` | on | Persistent compilation cache (`0` turns it off) |
+| `OCS_CACHE_DIR` | `~/.cache/ocs/jax_cache` | Cache directory |
+| `OCS_COMPILE_CACHE_MIN_SECS` | `1` | Shortest compile time that is cached, in seconds |
 
 ## Interfaces
 
-The native interface is the one above: operators, proximal blocks, and
-`ocs.minimize`. `ocs.cvxpy_mf` solves a CVXPY problem without forming its
-constraint matrix, and `ocs.cvxpy_harness` is a validation harness that checks
-small problems against a reference solver. Both need the `validation` extra,
-`pip install "ocsolver[validation]"`.
+The native interface is Python (operators, proximal blocks, and
+`ocs.minimize`), as in the [hello world](https://www.cvxgrp.org/ocs/examples/).
+`ocs.cvxpy_mf` solves a [CVXPY](https://www.cvxpy.org/) problem without forming
+its constraint matrix, and `ocs.cvxpy_harness` checks small problems against a
+reference solver. Both need `pip install "ocsolver[validation]"`.
 
-## Tests and bug reports
+## Project Structure
 
-Run the tests from the cloned repository with `python -m pytest tests`.
-Please report issues via the GitHub issue tracker, with the output of
-`python -c "import ocs; print(ocs.__version__)"`, the fields `status`,
-`accuracy_criterion`, `accuracy_detail`, and `gap_history` of the returned
-`Solution`, and a small problem that shows the issue.
-
-## Citing
-
-A paper describing OCS, by Miria Feng and Stephen Boyd, is in preparation.
+```text
+ocs/              Public API: ocs.minimize, operators, blocks, use_device
+  model/          Problem families, expressions, and compilation
+  operators/      Linear operators, given by their products
+  prox/           Proximal blocks, cones, and their metrics
+  solver/         PDHG, equilibration, stopping tests, and certificates
+  variants.py     PDHG followed by ADMM, streaming imaging, and the flow kernel
+  transport/      Prepared quadratic optimal transport
+  cvxpy_mf/       Matrix-free CVXPY interface
+  cvxpy_harness/  Validation harness against a reference solver
+  experimental/   Optional planner and experimental kernels
+  doctor.py       Installation check (python -m ocs.doctor)
+docs/             User guide (guide.md) and Sphinx documentation source (src/)
+examples/         Example scripts, starting with hello_world.py
+tests/            Test suite (pytest)
+```
 
 ## License
 
