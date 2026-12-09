@@ -238,24 +238,7 @@ example because no dual feasible point was found. The default tolerance is
 
 ## Scaling
 
-By default, OCS equilibrates with the stochastic matrix-free method of Diamond
-and Boyd, from operator products alone. It uses a diagonal metric where a
-block supports one, and a scalar metric otherwise. A richer metric is chosen
-per term,
-
-```python
-compiled = family.compile(equilibrate="construct", metric_classes={0: "full"})
-```
-
-with classes `scalar`, `diagonal`, `full`, `spatial_full` (one second-order
-cone term), and `automorphism` (second-order and semidefinite cones). The key
-is the index of a dual term, counting the terms in order and skipping the term
-applied to `x` itself. A full metric shared by the groups of a term pays when
-the ill conditioning lies inside the groups, in the same rotation for every
-group, the gain in conditioning exceeds the extra cost of an iteration, and the
-operator is reused. It also pays on second-order cones of dimension 64 and
-above. It is slower on a single solve, because the construction is part of
-the first use.
+Under development.
 
 ## Interfaces
 
