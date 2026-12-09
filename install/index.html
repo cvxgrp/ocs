@@ -117,8 +117,24 @@ solver needs the <code class="docutils literal notranslate"><span class="pre">tr
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>ocs.doctor
 </pre></div>
 </div>
-<p>prints the versions, the device JAX found, and the result of a small solve on
-it, with a one-line verdict.</p>
+<p>The doctor checks an installation.
+It prints the OCS, Python, JAX, and jaxlib versions, the device JAX will use
+(the GPU model and its memory, or CPU only), the NVIDIA driver, the
+<code class="docutils literal notranslate"><span class="pre">OCS_DEVICE</span></code> setting, and the compile cache directory.
+It then solves a three-variable nonnegative least-squares problem on that
+device and ends with a one-line verdict, such as
+<code class="docutils literal notranslate"><span class="pre">GPU</span> <span class="pre">found,</span> <span class="pre">smoke</span> <span class="pre">solve</span> <span class="pre">passed</span></code>.
+It exits with status 0 when the solve passes and 1 otherwise, and
+<code class="docutils literal notranslate"><span class="pre">ocs.doctor()</span></code> returns the same report as a dictionary.
+It changes nothing about how OCS solves.
+Run it</p>
+<ul class="simple">
+<li><p>right after installing, to confirm that OCS sees the GPU rather than
+running on the CPU,</p></li>
+<li><p>after changing JAX, CUDA, or the NVIDIA driver,</p></li>
+<li><p>when a solve fails or is much slower than expected, and</p></li>
+<li><p>before reporting a bug, with its report pasted into the issue.</p></li>
+</ul>
 </section>
 <section id="environment-variables">
 <h2>Environment variables<a class="headerlink" href="#environment-variables" title="Link to this heading"></a></h2>
