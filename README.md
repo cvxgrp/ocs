@@ -8,9 +8,16 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-online-brightgreen?logo=read-the-docs&style=flat)](https://www.cvxgrp.org/ocs/)
 
-OCS (`operator-native convex solver`) is a numerical optimization package for
-solving large-scale convex problems on GPUs, in which each linear operator is
-given only as a function. The current version is `0.3.10`.
+OCS (Operator-native Convex Solver) is a numerical optimization package for
+solving large-scale convex problems on GPUs and CPUs without code changes.
+Each linear operator is given only by its forward and adjoint map, which
+enables efficient GPU parallelism at scale, speed, and batch high-throughput.
+This software is quite preliminary, and the current version is `0.3.10`. We
+will post a long paper describing the method.
+
+OCS can also be called from [CVXPY](https://www.cvxpy.org/): after
+`import ocs.cvxpy_mf`, `problem.solve(method="OCS")` solves a CVXPY problem
+with OCS (see [Interfaces](#interfaces)).
 
 The full documentation is available [here](https://www.cvxgrp.org/ocs/).
 
@@ -36,18 +43,60 @@ semidefinite, exponential, and power cones, the l1, l2, and group l2 norms,
 least squares, the pinball and logistic losses, and separable piecewise-linear
 functions.
 
-## Features
+## Access model
 
-- Operators given as functions (`matvec` and `rmatvec`, or JAX-linear)
-- On the default path no operator array, class or declared fact is read (opt-in exceptions are in
-  [docs/guide.md](docs/guide.md#accuracy))
-- Compile a family once, then solve many instances, alone or as a GPU batch
-- Matrix-free equilibration, with richer per-term metrics on request
-- Residual stopping test by default, certified objective gap as an option
-- Variants: plain PDHG (default), Halpern, PDHG followed by ADMM, and streaming
-- Fourier, wavelet, blur, gradient, transport, Kronecker, and flow operators
-- Single precision on NVIDIA GPUs through JAX, small problems on a CPU
-- Apache 2.0 licensed
+**Linear operator access.** For each block, OCS evaluates the products
+`K_i x` and `K_i^T y` for vectors `x` and `y` of compatible sizes. On its
+default path this is its only access to the operator, and it never forms the
+entries, rows, or columns of `K_i`. The vectors `b_i` are given directly.
+
+**Function access.** Each block function `f_i` is accessed only through its
+proximal operator,
+
+```text
+prox_{f_i}(v; H) = argmin_u ( f_i(u) + (1/2) (u - v)^T H (u - v) )
+```
+
+where the vector `v` and the positive definite matrix `H`, called the metric,
+are the arguments. There are three classes of functions, by the metrics `H` for
+which the proximal operator can be evaluated:
+
+- **Scalar:** `H = sigma I` for any `sigma > 0`.
+- **Diagonal:** `H = diag(d)` for any vector `d` with positive entries.
+- **Full:** any positive definite `H`.
+
+The class of each `f_i` is part of its description, and the
+[guide](docs/guide.md#proximal-blocks) lists the class of each block in the
+library.
+
+## Equilibration
+
+Before solving, OCS scales the problem, replacing each `K_i` with
+`D_i K_i E`. The matrix `E` is diagonal and common to all the blocks, and
+`D_i` scales the rows of block `i`. The proximal operator of block `i` is then
+evaluated in the metric `H_i = D_i^2`, so `D_i` is chosen in the class of
+`f_i`. The goal is a scaled operator whose rows and columns have similar norms.
+The scaling is computed from forward and adjoint products with random vectors,
+by the stochastic matrix-free method of Diamond and Boyd, and all the blocks
+are scaled together because `E` is shared. There are three types of scaling:
+
+1. **Scalar scaling.** `D_i` is a positive multiple of the identity. It scales
+   all the rows of the block by the same factor, so the goal holds on average
+   over the rows.
+2. **Diagonal scaling.** `D_i` is diagonal with positive entries. It scales
+   each row of the block, so the goal holds row by row. This is traditional
+   equilibration.
+3. **Full scaling.** `D_i` is any positive definite matrix. It scales the block
+   in any direction, so the goal holds exactly, with orthogonal rows. It can
+   remove ill
+   conditioning inside a block that scalar and diagonal scaling cannot change,
+   but each iteration then costs more. A block made of groups of the same
+   size shares one small matrix among its groups.
+
+By default OCS uses diagonal scaling where a block supports it, and scalar
+scaling otherwise. A richer scaling, including full scaling, is chosen per
+term when compiling (see [Scaling](docs/guide.md#scaling)). The OCS paper, in
+preparation, will describe when each type is preferable.
 
 ## Installation
 

@@ -11,8 +11,15 @@
 **A scalable, fast, high-throughput GPU solver.**
 
 OCS (Operator-native Convex Solver) is a numerical optimization package for
-solving large-scale convex problems on GPUs, in which each linear operator is
-given only as a function.
+solving large-scale convex problems on GPUs and CPUs without code changes.
+Each linear operator is given only by its forward and adjoint map, which
+enables efficient GPU parallelism at scale, speed, and batch high-throughput.
+This software is quite preliminary, and the current version is |release|.
+We will post a long paper describing the method.
+
+OCS can also be called from `CVXPY <https://www.cvxpy.org/>`_: after
+``import ocs.cvxpy_mf``, ``problem.solve(method="OCS")`` solves a CVXPY
+problem with OCS (see :ref:`examples/index:CVXPY`).
 The code is available on `GitHub <https://github.com/cvxgrp/ocs>`_.
 It solves problems of the form
 
