@@ -16,7 +16,7 @@ from ocs.ir import ProblemFamily, Term
 from ocs.prox.library import Logistic
 from ocs.solver.refine_auto import (RefineBudget, ROUTE_PRIMAL_DUAL_REFINEMENT,
                                     ROUTE_ACTIVE_SUPPORT_SOLVER, WITNESS_RECOVERY, detect_route,
-                                    workspace_bytes)
+                                    workspace_bytes, JACOBI_PROBES)
 
 N, LAM = 1024, 1e-3
 TOL_STALL, TOL_PASS = 1e-5, 1e-4
@@ -47,6 +47,23 @@ def _same_packet(a, b):
 def _zero_work(work):
     return all(work[k] == 0 for k in ("operator_applications", "cg_iterations", "assessments",
                                        "proposals", "pdhg_iterations"))
+
+
+class _Untouchable:
+    """Stands in for the operator objects of the refinement's structure
+    record: reading any attribute raises, so a stage that is accepted with it
+    in place reached the operator only through the matvec and rmatvec
+    closures of the record."""
+
+    def __getattr__(self, name):
+        raise AssertionError("the refinement stage read the operator attribute %r" % name)
+
+
+def _products_only(comp):
+    """The compiled family with its structure record's operators made untouchable."""
+    structure = comp._refine_structure
+    comp._refine_structure = dict(structure, ops=[_Untouchable() for _ in structure["ops"]])
+    return structure
 
 
 def _fft_rhs(idx, seed, k=20):
@@ -217,6 +234,23 @@ def test_requested_stage_on_a_supplied_pair(lasso):
     assert s.status == "solved" and s.iters == 0
     assert s.refinement["outcome"] == "accepted" and s.refinement["trigger"] == "requested"
     assert s.refinement["started_from"]["iterations"] == 0
+
+
+def test_the_primal_dual_stage_reaches_the_operator_only_through_products(lasso):
+    """2026-12-09: no column, entry, class or declared fact of K is read.  The
+    Jacobi diagonal comes from sign probes of K_S^T K_S."""
+    comp, data, base = lasso["comp"], lasso["data"], lasso["base"]
+    saved = _products_only(comp)
+    try:
+        s = comp.refine_assessed(base.x, base.y_iterate, data)
+    finally:
+        comp._refine_structure = saved
+    r = s.refinement
+    assert s.status == "solved" and r["outcome"] == "accepted", r["outcome"]
+    prop = r["candidates"][0]["proposal"]
+    assert prop["jacobi_probes"] == JACOBI_PROBES and "Rademacher" in prop["jacobi"]
+    assert prop["jacobi_diagonal"] > 0
+    assert r["work"]["correction_operator_applications"] >= 2 * JACOBI_PROBES
 
 
 # ---- row 6: invalid, nonfinite, unsuccessful, over budget -> rollback -------
@@ -469,7 +503,7 @@ def test_active_support_stage_from_a_coarse_solve_meets_a_finer_request(ot):
     w = r["work"]
     assert w["cg_iterations"] > 0 and w["arithmetic"] == "float64" and w["pdhg_iterations"] == 0
     prop = r["candidates"][-1]["proposal"]
-    assert prop["nullspace"]["n_components"] >= 1 and prop["candidate"] in ("restricted", "full")
+    assert "projection_solve" in prop["nullspace"] and prop["candidate"] in ("restricted", "full")
     disc, feas = _ot_f64(ot, s.x, s.y)
     assert disc <= tol and feas <= tol
     off = ot["fam"].compile(tol=tol, max_blocks=1, **ot["kw"])
@@ -483,12 +517,15 @@ def test_active_support_stage_from_a_settled_last_iterate_is_accepted(ot):
     support need not be settled.  Measured 2026-11-17 (CPU, jobs_rc4/
     120_active_support_probe.py): from this start the stage is accepted after
     173 CG iterations; from the plain average at 1e-3, 5e-4 and 3e-4 it is
-    refused with the packet kept."""
+    refused with the packet kept.  Since 2026-12-09 the stage reaches K only
+    through products (no MarginalOperator gauge, no squared entries), so
+    it runs here with the structure record's operators made untouchable."""
     kw = dict(ot["kw"], pdhg_variant="halpern")
     coarse = ot["fam"].compile(tol=1e-3, max_blocks=4000, **kw).solve_instance(ot["data"])
     assert coarse.status == "solved"
     tol = 1e-4
     comp = ot["fam"].compile(tol=tol, max_blocks=4000, refine="auto", **kw)
+    _products_only(comp)
     s = comp.refine_assessed(coarse.x, coarse.y_iterate, ot["data"])
     r = s.refinement
     assert r["route"] == ROUTE_ACTIVE_SUPPORT_SOLVER and r["trigger"] == "requested" and s.iters == 0
@@ -497,7 +534,9 @@ def test_active_support_stage_from_a_settled_last_iterate_is_accepted(ot):
     w = r["work"]
     assert w["cg_iterations"] > 0 and w["arithmetic"] == "float64" and w["pdhg_iterations"] == 0
     prop = r["candidates"][-1]["proposal"]
-    assert prop["nullspace"]["n_components"] >= 1 and prop["candidate"] in ("restricted", "full")
+    assert prop["candidate"] in ("restricted", "full")
+    assert prop["jacobi_probes"] == JACOBI_PROBES and "Rademacher" in prop["jacobi"]
+    assert prop["nullspace"]["projection_solve"]["iterations"] >= 1
     disc, feas = _ot_f64(ot, s.x, s.y)
     assert disc <= tol and feas <= tol
     off = ot["fam"].compile(tol=tol, max_blocks=1, **kw)

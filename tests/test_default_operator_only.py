@@ -9,7 +9,8 @@ test of the paper's primal block rule. Two former exceptions were removed:
   which used the diagonal's entries (now it is a dual term like any other);
 * a family whose operators all declared ``well_conditioned`` (FFTMask) skipped
   SMFE and took one scalar step (now SMFE runs, from products, as on any
-  family; only the opt-in ``equilibrate="construct"`` path reads the flag).
+  family, and since 2026-12-09 the opt-in ``equilibrate="construct"`` path
+  builds its metric from products on such a family too).
 
 Each test compiles the same problem twice, once with the shipped operator class
 and once with an opaque ``LinearOperator.from_forward`` wrapper of the same

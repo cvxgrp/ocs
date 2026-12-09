@@ -45,8 +45,19 @@ Improvement (recover=True), from the solver's float32 iterate (x, u, w):
      nothing is clipped and no localized bound is substituted.
 CG uses a Fourier-diagonal preconditioner (the exact symbol of F^T F and the
 periodic symbol of the Laplacian), which changes iteration counts only.
-Operators are applied through their actions; nothing is formed.  This route
-does not change the model, the iteration, the step sizes or the tolerance.
+No matrix is formed.  This route does not change the model, the iteration,
+the step sizes or the tolerance.
+
+STRUCTURE-USING (Miria, 2026-12-09).  This route reads the sampling mask of
+the FFTMask (its ``idx``) and the grid shape of the Gradient3D, and from them
+re-implements F, F^T, D and D^T in float64, builds the Fourier symbol of
+F^T F and the periodic Laplacian symbol for its preconditioner, and takes
+the no-DC facts (F 1 = 0, D 1 = 0) and the Neumann eigenvalue bound sigma
+from that structure.  It is not reached through the operators' forward and
+adjoint products alone, so the operator-only contract of the paper does not
+cover it.  It runs only under the opt-in ``accuracy="objective_gap"`` on the
+nonnegative Fourier/TV family without DC (and in the objective-gap mode of
+StreamingImaging), never on the default path.
 """
 from __future__ import annotations
 

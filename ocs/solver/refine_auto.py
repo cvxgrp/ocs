@@ -35,12 +35,26 @@ Three operations are kept distinct by name, in code and in every record:
   on operator products only, propose (x + P_S d, K (x + P_S d) + l).
 * ``active_support_solver`` -- the active-support Newton correction for a
   nonnegative-quadratic-plus-equality family (the quadratic OT shape):
-  support S = {z > 0}, z = -K^T y - c; solve K M_S K^T dy = mu (K X_pred + l),
-  X_pred = (z)_S / mu, by Jacobi-preconditioned CG on operator products (the
-  constraint matrix is never formed; for a ``MarginalOperator`` the known
-  per-component gauge is projected out); propose the plan candidates
+  support S = {z > 0}, z = -K^T y - c.  Solve K M_S K^T dy = mu P (K X_pred + l),
+  X_pred = (z)_S / mu, by Jacobi-preconditioned CG on operator products, where
+  P is the orthogonal projection onto the range of K M_S, applied as
+  K M_S w with w the least-squares solution of K M_S w = mu (K X_pred + l)
+  from a second Krylov solve on the same products (the constraint matrix is
+  never formed, and a support whose normal operator is singular needs no
+  structural gauge).  Propose the plan candidates
   X = [z(y + t dy)]_+ / mu (full and restricted to S) with the dual y + t dy,
   for a backtracking t with the Armijo test on the concave dual value.
+
+Operator access (2026-12-09): both routes reach K only through its forward
+and adjoint products.  The Jacobi preconditioner of each route is the
+inverse of a diagonal estimated from ``JACOBI_PROBES`` Rademacher sign probes
+z of the route's normal operator A (K_S^T K_S or K M_S K^T), the mean of
+z * (A z), the same estimate ``imaging_hybrid_productcg`` uses for its
+'jacobi' option.  No column, entry, class or declared fact of K is read
+(until 2026-12-08 the primal-dual route probed one column K e_j when the
+operator declared ``well_conditioned``, and the active-support route read a
+``MarginalOperator``'s shape for its gauge and squared entries for its
+diagonal).
 
 Every proposal is a float32 pair in original coordinates and is assessed
 through the family's UNCHANGED evaluator exactly as the controller assesses
@@ -147,7 +161,6 @@ import jax
 import jax.numpy as jnp
 from jax import lax
 
-from ..operators.structured import MarginalOperator
 from ..prox.library import L1, SumSquares, NonNeg, Equality
 from ..prox.base import _LinQuad
 
@@ -155,7 +168,8 @@ __all__ = ["RefineBudget", "ROUTE_PRIMAL_DUAL_REFINEMENT", "ROUTE_ACTIVE_SUPPORT
            "WITNESS_RECOVERY", "detect_route", "workspace_bytes", "host_workspace_bytes",
            "admitted_memory_bytes", "admitted_host_bytes", "apply_policy", "record_unavailable",
            "refine_assessed", "process_watchdog", "EXIT_NO_STAGE", "EXIT_ADMISSION_REFUSAL",
-           "EXIT_BOUNDED_STOP", "EXIT_COMPLETED", "EXIT_FAILED", "EXIT_EXTERNAL_WATCHDOG"]
+           "EXIT_BOUNDED_STOP", "EXIT_COMPLETED", "EXIT_FAILED", "EXIT_EXTERNAL_WATCHDOG",
+           "JACOBI_PROBES"]
 
 #: The two refinement operations this policy can perform.
 ROUTE_PRIMAL_DUAL_REFINEMENT = "primal_dual_refinement"
@@ -179,6 +193,14 @@ POLICY = "auto"
 #: Iterations of the first Krylov chunk: short, so that its measured
 #: duration sizes the later chunks before a long one is dispatched.
 _FIRST_CHUNK_ITERS = 8
+
+#: Rademacher sign probes of each route's Jacobi diagonal estimate.  Each
+#: probe costs one forward and one adjoint product.
+JACOBI_PROBES = 16
+#: A probe estimate below this fraction of the mean positive estimate is
+#: raised to it, so that probe noise never makes a preconditioner entry
+#: negative or very large.  A preconditioner changes iteration counts only.
+_JACOBI_FLOOR = 1e-2
 
 
 @dataclass(frozen=True)
@@ -272,13 +294,16 @@ def workspace_bytes(route, n, m):
     """An estimate of the device arrays the stage holds, in bytes (the
     admission check).
 
-    Primal-dual route: 28 float64 n-vectors (the iterate, cost, support
+    Primal-dual route: 31 float64 n-vectors (the iterate, cost, support
     copies, gradients, right-hand side, preconditioner, the Krylov state in
-    and out of a chunk with its two temporaries, and three float64-sized
-    slots per complex128 transform buffer) and 8 float64 m-vectors, plus the
-    support mask.  Active-support route: 8 float64 n-vectors (the reduced
-    cost, prediction, two operator temporaries, a trial's dual slack and its
-    plan candidates) and 8 m-vectors, plus the mask.  It does not count
+    and out of a chunk with its two temporaries, three float64-sized slots
+    per complex128 transform buffer, and the Jacobi probe, its product and
+    its running mean) and 8 float64 m-vectors, plus the support mask.
+    Active-support route: 14 float64 n-vectors (the reduced cost,
+    prediction, two operator temporaries, a trial's dual slack and its plan
+    candidates, and the state of the range-projection Krylov solve) and 11
+    m-vectors (the dual vectors, the Krylov state, and the Jacobi probe, its
+    product and its running mean), plus the mask.  It does not count
     compilation or library scratch (autotuning, FFT plans), which on the
     first stage of a compiled family can exceed it.  The runtime check at
     every segment boundary counts every byte the device allocator reports
@@ -286,20 +311,18 @@ def workspace_bytes(route, n, m):
     admitted budget, so an estimate that is too low cannot let the stage
     hold more than it was admitted."""
     if route == ROUTE_PRIMAL_DUAL_REFINEMENT:
-        return 8 * (28 * n + 8 * m) + n
+        return 8 * (31 * n + 8 * m) + n
     if route == ROUTE_ACTIVE_SUPPORT_SOLVER:
-        return 8 * (8 * n + 8 * m) + n
+        return 8 * (14 * n + 11 * m) + n
     return 0
 
 
 def host_workspace_bytes(route, n, m, support, rows=None, cols=None):
-    """An upper estimate of the stage's HOST workspace in bytes.  Only the
-    active-support route on a ``MarginalOperator`` uses host memory: the
-    support mask copied to the host (n bytes), its coordinates (two int64
-    per entry), the support graph in COO and CSR form and its conversion
-    copy (about 24 bytes per entry), and per-vertex labels and counts."""
-    if route == ROUTE_ACTIVE_SUPPORT_SOLVER and rows is not None and cols is not None:
-        return int(n + 40 * int(support) + 16 * (int(rows) + int(cols) + 1))
+    """An upper estimate of the stage's HOST workspace in bytes: zero for
+    every route.  Both routes run on the device through operator products.
+    (Until 2026-12-08 the active-support route built the support graph of a
+    ``MarginalOperator`` on the host for its gauge.)  The arguments are kept
+    so that callers of the earlier signature still work."""
     return 0
 
 
@@ -597,7 +620,9 @@ def _admit(ctl, *, support, n, rows, fixed_products, rows_rule, extra_checks=(),
                "assessment_operator_applications_estimate": int(assess)}
     if "forward_seconds" in t and "adjoint_seconds" in t:
         tp = float(t["forward_seconds"]) + float(t["adjoint_seconds"])
-        ti = float(t.get("iteration_seconds", tp))
+        # One admitted iteration is per_iteration_products / 2 Krylov
+        # iterations (one per Krylov solve of the route).
+        ti = float(t.get("iteration_seconds", tp)) * per_iteration_products / 2
         ta = float(t.get("assessment_seconds", 0.0))
         fixed_s = fixed_products * max(float(t["forward_seconds"]), float(t["adjoint_seconds"]))
         smin = fixed_s + (ti if b.max_cg_iters >= 1 else 0.0) + ta
@@ -669,16 +694,21 @@ def _cg_chunk(apply, st, stop, minv, rtol, aux):
     return lax.while_loop(cond, body, st)
 
 
-def _pcg_bounded(ctl, key, apply, rhs, minv, aux, *, allowance, max_iters, rtol, t_iter, reserve):
-    """The one linear solve, segment by segment.  ``allowance`` is the
+def _pcg_bounded(ctl, key, apply, rhs, minv, aux, *, allowance, max_iters, rtol, t_iter, reserve,
+                 correction=True, segment="linear solve"):
+    """One linear solve, segment by segment.  ``allowance`` is the
     iteration count admitted (``max_cg_iters`` or less, when the operator
     budget binds); each chunk is admitted against the deadline with the
-    projected chunk time plus ``reserve`` (what must still run after it)."""
+    projected chunk time plus ``reserve`` (what must still run after it).
+    ``correction=False`` marks a solve that prepares the route's one
+    correction (the active-support range projection): it is bounded by the
+    same allowance and budget, and is not counted as a second correction."""
     b = ctl.budget
-    if ctl.corrections >= b.max_corrections:
-        raise _Stop("max_corrections", "linear solve",
-                    "RefineBudget.max_corrections = %d corrections already ran" % b.max_corrections)
-    ctl.corrections += 1
+    if correction:
+        if ctl.corrections >= b.max_corrections:
+            raise _Stop("max_corrections", segment,
+                        "RefineBudget.max_corrections = %d corrections already ran" % b.max_corrections)
+        ctl.corrections += 1
     rtol = float(rtol)
     init_exe = ctl.compiled(("cg_init",) + tuple(key), "Krylov initialization", _cg_init, rhs, minv)
     ctl.begin("Krylov initialization")
@@ -718,7 +748,7 @@ def _pcg_bounded(ctl, key, apply, rhs, minv, aux, *, allowance, max_iters, rtol,
         stopped_by = "breakdown"
     else:
         stopped_by = "max_cg_iters" if allowance >= max_iters else "max_operator_applications"
-        ctl.bound = {"limit": stopped_by, "segment": "linear solve",
+        ctl.bound = {"limit": stopped_by, "segment": segment,
                      "detail": ("the Krylov solve stopped at its iteration allowance %d (max_cg_iters %d) "
                                 "before reaching rtol; its proposal is assessed by the unchanged criterion"
                                 % (allowance, max_iters)),
@@ -733,12 +763,63 @@ def _pcg_bounded(ctl, key, apply, rhs, minv, aux, *, allowance, max_iters, rtol,
 
 
 # ---------------------------------------------------------------------------
+# The Jacobi diagonal from sign probes of the normal operator (products only).
+# ---------------------------------------------------------------------------
+def _probe_fn(apply, probes, restrict):
+    """``fn(like, aux)``: the mean over ``probes`` Rademacher sign vectors z
+    of z * apply(z, aux), an unbiased estimate of the diagonal of the
+    symmetric operator ``apply`` from its products alone.  With
+    ``restrict``, the probes are zero off the support ``aux[0]``.  The
+    probes come from a fixed key, so the estimate is reproducible."""
+    def fn(like, aux):
+        key = jax.random.PRNGKey(0)
+
+        def one(k, acc):
+            z = jax.random.rademacher(jax.random.fold_in(key, k), like.shape, dtype=like.dtype)
+            if restrict:
+                z = jnp.where(aux[0], z, 0.0)
+            return acc + z * apply(z, aux)
+        return lax.fori_loop(0, probes, one, jnp.zeros_like(like)) / probes
+    return fn
+
+
+def _jacobi_from_probes(ctl, key, apply, like, aux, *, restrict, projected, normal):
+    """The Jacobi preconditioner of the route's normal operator ``apply``
+    from ``JACOBI_PROBES`` sign probes, one forward and one adjoint product
+    each, in one compiled segment.  Returns ``(minv, record)``."""
+    exe = ctl.compiled(("jacobi probes",) + tuple(key), "Jacobi probes",
+                       _probe_fn(apply, JACOBI_PROBES, restrict), like, aux)
+    ctl.begin("Jacobi probes", products=2 * JACOBI_PROBES, projected=projected)
+    diag = exe(like, aux)
+    ctl.end(diag, products=2 * JACOBI_PROBES)
+    region = aux[0] if restrict else jnp.ones(like.shape, bool)
+    positive = region & (diag > 0.0)
+    count = int(jnp.count_nonzero(positive))
+    mean = float(jnp.sum(jnp.where(positive, diag, 0.0))) / max(count, 1)
+    if count == 0 or not mean > 0.0:
+        minv = jnp.ones_like(like)
+        floored = 0
+    else:
+        floor = _JACOBI_FLOOR * mean
+        floored = int(jnp.count_nonzero(region & (diag < floor)))
+        minv = jnp.where(region, 1.0 / jnp.maximum(diag, floor), 1.0)
+    inside = jnp.where(region, diag, jnp.nan)
+    record = {"jacobi": ("diag(%s) estimated from %d Rademacher sign probes, one forward and one "
+                         "adjoint product each (operator products only)" % (normal, JACOBI_PROBES)),
+              "jacobi_probes": JACOBI_PROBES,
+              "jacobi_diagonal": mean if count else None,
+              "jacobi_diagonal_min": float(jnp.nanmin(inside)) if bool(jnp.any(region)) else None,
+              "jacobi_diagonal_max": float(jnp.nanmax(inside)) if bool(jnp.any(region)) else None,
+              "jacobi_floored": floored}
+    return minv, record
+
+
+# ---------------------------------------------------------------------------
 # Route 1: primal-dual refinement (separable penalty + least squares).
 # ---------------------------------------------------------------------------
 def _propose_primal_dual(structure, x32, dense, budget, hook, ctl):
     """One fixed-support correction; yields at most one proposal."""
     K, KT = structure["matvec"], structure["rmatvec"]
-    op = structure["ops"][0]
     lam = float(np.asarray(structure["g_block"].lam))
     l32, c32 = dense
     n, m = int(ctl.comp.n), int(ctl.comp.m)
@@ -762,9 +843,9 @@ def _propose_primal_dual(structure, x32, dense, budget, hook, ctl):
     if n_s == 0:
         info.update(withdrawn="empty support", seconds=time.perf_counter() - t0)
         return
-    well = bool(getattr(op, "well_conditioned", False))
-    # ---- admission, before the correction is constructed or compiled
-    allowance = _admit(ctl, support=n_s, n=n, rows=m, fixed_products=4 + (1 if well else 0),
+    # ---- admission, before the correction is constructed or compiled.  The
+    # fixed products: two before and two after the solve, and the probes.
+    allowance = _admit(ctl, support=n_s, n=n, rows=m, fixed_products=4 + 2 * JACOBI_PROBES,
                        rows_rule=True)
     with jax.enable_x64():
         x = jnp.asarray(x32, jnp.float64)
@@ -789,24 +870,16 @@ def _propose_primal_dual(structure, x32, dense, budget, hook, ctl):
         info["inactive_max_before"] = float(jnp.max(inactive0))
         info["inactive_violations_before"] = int(jnp.count_nonzero(inactive0 > 1.0))
         rhs = jnp.where(mask, -(g + lam * s), 0.0)
-        # Jacobi diagonal: one probed column when the operator certifies a
-        # uniform column scale; otherwise the identity (recorded).
-        if well:
-            first = int(jnp.argmax(mask))
-            e = jnp.zeros_like(x).at[first].set(1.0)
-            ctl.begin("forward product", products=1, projected=t_fwd)
-            col = kfwd(e)
-            ctl.end(col, products=1)
-            colnorm2 = float(jnp.sum(col ** 2))
-            info["jacobi_diagonal"] = colnorm2
-            minv = jnp.full_like(x, 1.0 / colnorm2 if colnorm2 > 0 else 1.0)
-        else:
-            info["jacobi_diagonal"] = None
-            minv = jnp.ones_like(x)
 
         def apply(v, aux):
             msk = aux[0]
             return jnp.where(msk, jnp.asarray(KT(jnp.asarray(K(jnp.where(msk, v, 0.0))))), 0.0)
+
+        # Jacobi diagonal of K_S^T K_S from sign probes on the support.
+        minv, jacobi = _jacobi_from_probes(ctl, ("pd", n, m), apply, x, (mask,), restrict=True,
+                                           projected=JACOBI_PROBES * (t_fwd + t_adj),
+                                           normal="K_S^T K_S")
+        info.update(jacobi)
 
         d, lin = _pcg_bounded(ctl, ("pd", n, m), apply, rhs, minv, (mask,), allowance=allowance,
                               max_iters=budget.max_cg_iters, rtol=budget.cg_rtol,
@@ -845,45 +918,26 @@ def _propose_primal_dual(structure, x32, dense, budget, hook, ctl):
 # ---------------------------------------------------------------------------
 # Route 2: active-support solver (nonnegative quadratic + equality).
 # ---------------------------------------------------------------------------
-def _marginal_gauge(op, mask, info):
-    """For a MarginalOperator: the known nullspace of K M_S K^T, one
-    (1 on rows, -1 on columns) vector per connected component of the support
-    graph, found on the host from the support's coordinates.  Returns
-    ``(k, lab_u, lab_v, size)`` for :func:`_gauge_project`."""
-    import scipy.sparse as sp
-    import scipy.sparse.csgraph as csg
-    N, Mc = op.N, op.Mc
-    host = np.asarray(mask).reshape(N, Mc)
-    ii, jj = np.nonzero(host)
-    g = sp.coo_matrix((np.ones(len(ii), np.int8), (ii, N + jj)), shape=(N + Mc, N + Mc)).tocsr()
-    k, lab = csg.connected_components(g, directed=False)
-    lab_u = jnp.asarray(lab[:N]); lab_v = jnp.asarray(lab[N:])
-    size = jnp.asarray(np.bincount(lab, minlength=k).astype(np.float64))
-    info["nullspace"] = {"handling": "MarginalOperator gauge projected per connected component",
-                         "n_components": int(k), "support_edges": int(len(ii)),
-                         "empty_rows": int(np.sum(host.sum(1) == 0)),
-                         "empty_cols": int(np.sum(host.sum(0) == 0))}
-    return int(k), lab_u, lab_v, size
-
-
-def _gauge_project(v, lab_u, lab_v, size, k, N):
-    ru, rv = v[:N], v[N:]
-    alpha = (jax.ops.segment_sum(ru, lab_u, num_segments=k)
-             - jax.ops.segment_sum(rv, lab_v, num_segments=k)) / size
-    return jnp.concatenate([ru - alpha[lab_u], rv + alpha[lab_v]])
-
-
 def _propose_active_support(structure, x32, y32, dense, budget, hook, ctl):
     """One Newton correction of the equality multipliers on the active
     support, then backtracking trials; yields (restricted, full) plan
-    candidates per trial until an Armijo-accepted trial has been yielded."""
+    candidates per trial until an Armijo-accepted trial has been yielded.
+
+    The Newton system K M_S K^T dy = mu (K X_pred + l) is singular whenever
+    the support leaves K M_S rank deficient, and its right side then need
+    not lie in the range.  The right side is therefore replaced by its
+    orthogonal projection onto range(K M_S), formed through products as
+    K M_S w with w a least-squares solution of K M_S w = mu (K X_pred + l)
+    (CG on M_S K^T K M_S, from zero), so that the main Jacobi-preconditioned
+    CG solves a consistent system.  The direction is the Krylov solution of
+    that system.  Where it differs from the minimum-norm one it differs by a
+    null vector of M_S K^T, which leaves the plan on S unchanged.  The Armijo
+    test and the unchanged criterion judge every trial."""
     K, KT = structure["matvec"], structure["rmatvec"]
-    op = structure["ops"][0]
     g_block = structure["g_block"]
     mu = float(np.asarray(g_block.e).reshape(-1)[0])
     l32, c32 = dense
     n, m = int(ctl.comp.n), int(ctl.comp.m)
-    marginal = isinstance(op, MarginalOperator)
     base = {"kind": ROUTE_ACTIVE_SUPPORT_SOLVER, "operation": ROUTE_ACTIVE_SUPPORT_SOLVER,
             "linear_solver": "jacobi_pcg on K M_S K^T (operator products only)", "mu": mu}
     t0 = time.perf_counter()
@@ -923,62 +977,61 @@ def _propose_active_support(structure, x32, y32, dense, budget, hook, ctl):
         if n_s == 0:
             base.update(withdrawn="empty support", cg_iterations=0, seconds=time.perf_counter() - t0)
             return
-        # ---- admission, before the correction is constructed
-        host_need = host_workspace_bytes(ROUTE_ACTIVE_SUPPORT_SOLVER, n, m, n_s,
-                                         *((op.N, op.Mc) if marginal else (None, None)))
+        # ---- admission, before the correction is constructed.  The fixed
+        # products: the residual, the probes, the two products of the range
+        # projection's right side and result, and one trial's adjoint.  One
+        # admitted iteration pays for one iteration of each of the two Krylov
+        # solves (the range projection and the Newton system).
+        host_need = host_workspace_bytes(ROUTE_ACTIVE_SUPPORT_SOLVER, n, m, n_s)
         host_ok, host_how = admitted_host_bytes()
         extra = [{"name": "workspace_host", "estimate": int(host_need), "limit": host_ok,
                   "ok": host_need == 0 or host_ok is None or host_need <= host_ok,
-                  "detail": ("the support graph needs about %d host bytes; admitted %s (%s)"
-                             % (host_need, host_ok, host_how))}]
-        has_sq = hasattr(op, "sq_matvec")
+                  "detail": ("the route needs %d host bytes (it runs on the device through "
+                             "products), admitted %s (%s)" % (host_need, host_ok, host_how))}]
         allowance = _admit(ctl, support=n_s, n=n, rows=m,
-                           fixed_products=1 + (1 if has_sq else 0) + 1, rows_rule=False,
-                           extra_checks=extra, products_before=1)
+                           fixed_products=4 + 2 * JACOBI_PROBES, rows_rule=False,
+                           extra_checks=extra, products_before=1, per_iteration_products=4)
         X_pred = jnp.where(mask, z, 0.0) / mu
         kfwd = ctl.compiled(("fwd", n), "forward product (float64)", lambda v: jnp.asarray(K(v)), X_pred)
         ctl.begin("forward product", products=1, projected=ctl.timing.get("forward_seconds"))
         r = kfwd(X_pred) + l                              # primal residual = grad of d(y)
         t_fwd = ctl.end(r, products=1)
         ctl.timing["forward_seconds"] = t_fwd
-        if marginal:
-            ctl.begin("host: support graph components")
-            k, lab_u, lab_v, size = _marginal_gauge(op, mask, base)
-            ctl.end(lab_u, lab_v, size)
-            N = op.N
-            aux = (mask, lab_u, lab_v, size)
+        aux = (mask,)
 
-            def proj(v):
-                return _gauge_project(v, lab_u, lab_v, size, k, N)
+        def apply(w, a):                                  # K M_S K^T, the Newton operator
+            return jnp.asarray(K(jnp.where(a[0], jnp.asarray(KT(w)), 0.0)))
 
-            def apply(w, a):
-                v = jnp.asarray(K(jnp.where(a[0], jnp.asarray(KT(w)), 0.0)))
-                return _gauge_project(v, a[1], a[2], a[3], k, N)
-            key = ("as", n, m, "gauge", k)
-        else:
-            def proj(v):
-                return v
-            base["nullspace"] = {"handling": "none (unknown operator nullspace; unprojected CG)"}
-            aux = (mask,)
+        def apply_range(v, a):                            # M_S K^T K M_S, for the range projection
+            return jnp.where(a[0], jnp.asarray(KT(jnp.asarray(K(jnp.where(a[0], v, 0.0))))), 0.0)
 
-            def apply(w, a):
-                return jnp.asarray(K(jnp.where(a[0], jnp.asarray(KT(w)), 0.0)))
-            key = ("as", n, m, "plain")
-        rhs = proj(mu * r)
+        # Jacobi diagonal of K M_S K^T from sign probes.
+        minv, jacobi = _jacobi_from_probes(ctl, ("as", n, m), apply, r, aux, restrict=False,
+                                           projected=JACOBI_PROBES * (t_fwd + t_adj),
+                                           normal="K M_S K^T")
+        base.update(jacobi)
+        # The right side, projected onto range(K M_S) through products.
+        ctl.begin("adjoint product", products=1, projected=t_adj)
+        rhs_range = jnp.where(mask, kadj(mu * r), 0.0)
+        ctl.end(rhs_range, products=1)
+        w, lin_range = _pcg_bounded(ctl, ("as range", n, m), apply_range, rhs_range,
+                                    jnp.ones_like(X_pred), aux, allowance=allowance,
+                                    max_iters=b.max_cg_iters, rtol=b.cg_rtol, t_iter=t_fwd + t_adj,
+                                    reserve=2 * (t_fwd + t_adj) + ctl.assessment_seconds(),
+                                    correction=False, segment="range projection solve")
+        ctl.begin("forward product", products=1, projected=t_fwd)
+        rhs = kfwd(jnp.where(mask, w, 0.0))
+        ctl.end(rhs, products=1)
+        base["nullspace"] = {
+            "handling": ("right side projected onto range(K M_S) by a least-squares Krylov solve "
+                         "on operator products, no structural gauge"),
+            "projection_solve": lin_range,
+            "right_side_norm_before": float(mu * jnp.linalg.norm(r)),
+            "right_side_norm_after": float(jnp.linalg.norm(rhs))}
         base["rhs_norm"] = float(jnp.linalg.norm(rhs))
-        if has_sq:
-            ctl.begin("forward product (squared entries)", products=1, projected=t_fwd)
-            diag = jnp.asarray(op.sq_matvec(mask.astype(jnp.float64)))
-            ctl.end(diag, products=1)
-            minv = jnp.where(diag > 0, 1.0 / jnp.where(diag > 0, diag, 1.0), 1.0)
-            base["jacobi"] = "diag(K^{o2} 1_S) through sq_matvec"
-        else:
-            minv = jnp.ones_like(rhs)
-            base["jacobi"] = None
-        dy, lin = _pcg_bounded(ctl, key, apply, rhs, minv, aux, allowance=allowance,
+        dy, lin = _pcg_bounded(ctl, ("as", n, m), apply, rhs, minv, aux, allowance=allowance,
                                max_iters=b.max_cg_iters, rtol=b.cg_rtol, t_iter=t_fwd + t_adj,
                                reserve=t_adj + ctl.assessment_seconds())
-        dy = proj(dy)
         base["linear_solve"] = lin
         base["direction_norm"] = float(jnp.linalg.norm(dy))
         zp = jnp.maximum(z, 0.0)

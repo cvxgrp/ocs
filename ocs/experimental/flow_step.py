@@ -2,7 +2,7 @@
 
 For the family
 
-    minimize    sum_a phi((F 1)_a) + (1/2) ||d vec(F)||_2^2
+    minimize    sum_a phi((F 1)_a) + (mu/2) ||vec(F)||_2^2
     subject to  N F = H,  F >= 0,
 
 with variable F in R^{E x K}, the iteration holds the flow x, the extrapolated
@@ -15,12 +15,17 @@ sigma of the compiled family, ``flow_step`` forms the standard solver's step
     (y_p, the arcs' piecewise-linear dual, by its prox in closed form, from the
      arc totals of the last arc pass)
     arc pass, one program per arc and tile of lanes:
-        y_s[a] <- conjugate prox of 1/2 ||.||_2^2 at y_s[a] + sigma_s[a] d xbar[a]
-        g      <- d y_s[a] + sum over the nodes at a of N[v, a] y_e[v] + y_p[a]
+        y_s[a] <- conjugate prox of mu/2 ||.||_2^2 at y_s[a] + sigma_s[a] xbar[a]
+        g      <- y_s[a] + sum over the nodes at a of N[v, a] y_e[v] + y_p[a]
         x[a], xbar[a] <- max(x[a] - tau[a] g, 0), 2 max(x[a] - tau[a] g, 0) - x[a]
         total[a] <- sum of the row of xbar
 
-N is applied only through its nonzeros, row by row, and it is never formed.
+The ridge is the identity term the examples write,
+``ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu))``, and its scale mu
+is read from the block, never from an operator (2026-12-09: a ridge written
+through ``ocs.Diagonal`` is refused, with the identity form named, rather than
+reading the diagonal's entries).  N is applied only through its nonzeros, row
+by row, a sparse product, and it is never formed.
 Sums run in a different order from the plain path's, so values agree with it up
 to rounding.  The dual blocks stay separate within a reporting block, so the
 stacked dual is formed once per check.  The stopping test, its dual, the steps,
@@ -39,8 +44,9 @@ import jax
 import jax.numpy as jnp
 from jax import lax
 
-from ..operators.common import Diagonal
+from ..operators.common import Identity
 from ..operators.structured import CommoditySum, MultiCommodityFlow
+from ..prox.base import _Scaled
 from ..prox.library import Equality, NonNeg, PiecewiseLinearConvex, SumSquares
 
 
@@ -76,7 +82,7 @@ def _node_kernel(ptr_ref, idx_ref, val_ref, sigma_ref, l_ref, xbar_ref, ye_in, y
 
 
 def _arc_kernel(ptr_ref, idx_ref, val_ref, tau_ref, sigma_ref, ye_ref, yp_ref, x_in, xbar_in, ys_in,
-                x_ref, xbar_ref, ys_ref, total_ref, *, block, width, d):
+                x_ref, xbar_ref, ys_ref, total_ref, *, block, width, mu):
     from jax.experimental import pallas as pl
     from jax.experimental.pallas import triton as plgpu
     del x_in, xbar_in, ys_in                        # aliased to the outputs
@@ -84,11 +90,11 @@ def _arc_kernel(ptr_ref, idx_ref, val_ref, tau_ref, sigma_ref, ye_ref, yp_ref, x
     start = tile * block
     mask = start + jnp.arange(block) < width
     s = _row(sigma_ref, a, start, block, mask, other=1.0)
-    v = _row(ys_ref, a, start, block, mask) + s * (d * _row(xbar_ref, a, start, block, mask))
-    ys = v - s * ((v / s) / (1.0 + 1.0 / s))        # Moreau, as _conjugate_prox forms it
+    v = _row(ys_ref, a, start, block, mask) + s * _row(xbar_ref, a, start, block, mask)
+    ys = v - s * ((v / s) / (1.0 + (1.0 / s) * mu))  # Moreau, as _conjugate_prox forms it
     adjoint = _sparse_row(ptr_ref, idx_ref, val_ref, ye_ref, a, start, block, mask)
     x = _row(x_ref, a, start, block, mask)
-    x_new = jnp.maximum(x - _row(tau_ref, a, start, block, mask) * (d * ys + adjoint + yp_ref[a]), 0.0)
+    x_new = jnp.maximum(x - _row(tau_ref, a, start, block, mask) * (ys + adjoint + yp_ref[a]), 0.0)
     xbar_new = 2.0 * x_new - x
     plgpu.store(ys_ref.at[a, pl.ds(start, block)], ys, mask=mask)
     plgpu.store(x_ref.at[a, pl.ds(start, block)], x_new, mask=mask)
@@ -120,11 +126,22 @@ def pwl_conjugate_prox(slopes, kinks, v, s):
     return y
 
 
-def _uniform(d):
-    d = np.asarray(d)
-    if not np.all(d == d.reshape(-1)[0]):
-        raise ValueError("flow_step takes a uniform diagonal in the sum of squares")
-    return float(d.reshape(-1)[0])
+RIDGE_FORM = "ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu))"
+
+
+def _ridge_scale(op, block):
+    """The scale mu of the ridge (mu/2) ||x||_2^2, read from its block.  The
+    operator is only checked to be the identity: nothing is read from it."""
+    if type(op) is not Identity:
+        raise ValueError("flow_step takes the ridge as an identity term, %s, and reads nothing "
+                         "from its operator. Write a ridge (1/2)||sqrt(mu) x||^2 through %s in that "
+                         "form" % (RIDGE_FORM, type(op).__name__))
+    if type(block) is SumSquares:
+        return 1.0
+    if type(block) is _Scaled and type(block.base) is SumSquares:
+        return float(block.c)
+    raise ValueError("flow_step takes the ridge's block as SumSquares() or SumSquares().scaled(mu), "
+                     "as in %s" % RIDGE_FORM)
 
 
 def flow_step(spec, *, interpret=False, max_tile=1024):
@@ -136,16 +153,17 @@ def flow_step(spec, *, interpret=False, max_tile=1024):
         from ..transport._pallas_compat import ensure_pallas_device
         ensure_pallas_device(jax.devices()[0])      # the RTX 5090, missing from JAX 0.11.1's table
 
-    kinds = [(type(op), type(blk)) for op, blk in zip(spec.ops, spec.blocks)]
-    if (kinds != [(Diagonal, SumSquares), (MultiCommodityFlow, Equality), (CommoditySum, PiecewiseLinearConvex)]
+    kinds = [(type(op), type(blk)) for op, blk in zip(spec.ops[1:], spec.blocks[1:])]
+    if (len(spec.ops) != 3 or kinds != [(MultiCommodityFlow, Equality), (CommoditySum, PiecewiseLinearConvex)]
             or type(spec.g_block) is not NonNeg or not spec.zero_cost
             or not (spec.zero_offsets[0] and spec.zero_offsets[2])):
-        raise ValueError("flow_step takes minimize pwl(CommoditySum) + sum_squares(Diagonal) "
-                         "subject to equality(MultiCommodityFlow), nonneg, with no cost or other offset")
+        raise ValueError("flow_step takes minimize pwl(CommoditySum) + a ridge %s "
+                         "subject to equality(MultiCommodityFlow), nonneg, with no cost or other offset"
+                         % RIDGE_FORM)
+    mu = _ridge_scale(spec.ops[0], spec.blocks[0])
     flow = spec.ops[1]
     if flow._forward is None:
         raise ValueError("flow_step needs a sparse incidence")
-    d = _uniform(spec.ops[0].d)
     slopes, kinks = pwl_envelope(spec.blocks[2])
     E, V, K = flow.E, flow.V, flow.K
     (s0, s1), (e0, e1), (p0, p1) = spec.slices
@@ -162,7 +180,7 @@ def flow_step(spec, *, interpret=False, max_tile=1024):
                            out_shape=jax.ShapeDtypeStruct((V, K), jnp.float32),
                            input_output_aliases={6: 0}, interpret=interpret,
                            name="ocs_flow_nodes", compiler_params=params)
-    arcs = pl.pallas_call(functools.partial(_arc_kernel, d=d, **shape), grid=(E, tiles),
+    arcs = pl.pallas_call(functools.partial(_arc_kernel, mu=mu, **shape), grid=(E, tiles),
                           out_shape=(jax.ShapeDtypeStruct((E, K), jnp.float32), jax.ShapeDtypeStruct((E, K), jnp.float32),
                                      jax.ShapeDtypeStruct((E, K), jnp.float32), jax.ShapeDtypeStruct((E, tiles), jnp.float32)),
                           input_output_aliases={7: 0, 8: 1, 9: 2}, interpret=interpret,

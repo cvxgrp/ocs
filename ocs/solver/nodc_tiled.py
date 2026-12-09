@@ -34,6 +34,15 @@ a direct evaluation on the returned pair.
 
 The module also carries the two host-residency helpers of the
 phase-separated drive loop (``to_host``, ``to_device``).
+
+STRUCTURE-USING (Miria, 2026-12-09).  Like the route it reproduces
+(``ocs.solver.nodc_witness``), this engine reads the FFTMask's sampling mask
+and the Gradient3D grid, re-implements F, F^T and the Neumann Laplacian from
+them, and builds its preconditioner from the Fourier and Laplacian symbols.
+It is not reached through the operators' forward and adjoint products alone,
+so the operator-only contract of the paper does not cover it.  It runs only
+under the opt-in ``accuracy="objective_gap"`` on the no-DC imaging family,
+never on the default path.
 """
 from __future__ import annotations
 

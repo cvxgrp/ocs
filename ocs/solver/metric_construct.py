@@ -1377,36 +1377,13 @@ def construct_metric(matvec, rmatvec, n, m, blocks, slices, *,
               "natural_declaration": natural_declaration(declarations),
               "operator_only": "K is reached only through matvec/rmatvec; dense work is on "
                                "k-by-k blocks (pooled Gram, symmetric eigendecomposition)"}
-    if seeds and (well_conditioned and report["natural_declaration"] and column_kind != "full"
-                  or expressible):
+    if seeds and expressible:
         raise ValueError("internal: metric_initial resolved on a path without a geodesic run")
-    if well_conditioned and report["natural_declaration"] and column_kind != "full":
-        # Every dual operator declares itself well conditioned, so the shipped
-        # compiler skips equilibration entirely and takes one scalar step. With
-        # the natural declaration there is nothing else to build: take the same
-        # skip, so the result is the shipped one, byte for byte. A declared
-        # full column shape is NOT built by this skip (it would return one
-        # scalar under the name of a k x k class), so it goes to the geodesic
-        # regime below whatever the operators certify.
-        from .equilibrate import scalar_steps
-        start = time.perf_counter()
-        t0, s0, nrm = scalar_steps(matvec, rmatvec, n)
-        elapsed = time.perf_counter() - start
-        report.update(
-            regime="scalar",
-            regime_note="every dual operator reports well_conditioned, and the declaration is "
-                        "the natural one, so the shipped operator-aware skip applies: one scalar "
-                        "step from a power estimate of ||K||_2, exactly as equilibrate='sgd' "
-                        "resolves on this family",
-            estimator="20-iteration power estimate of ||K||_2; a power estimate is a LOWER bound "
-                      "on the norm",
-            rate_claim="none",
-            operator_products={"gradient": 0, "normalization": 40, "total": 40,
-                               "note": "the 20-iteration power estimate, 2 products per iteration"},
-            seconds={"total_public_call": elapsed},
-            measured_scaled_norm=float(nrm), bit_identical_to_sgd=True)
-        return (jnp.asarray(t0, jnp.float32), jnp.asarray(s0, jnp.float32),
-                float(nrm), {}, report)
+    # The metric is built from products on every family.  Until 2026-12-08 a
+    # family whose dual operators all declared ``well_conditioned`` skipped the
+    # construction under the natural declaration and took one scalar step.
+    # The keyword is still accepted and is not read.
+    del well_conditioned
     if expressible:
         built = _construct_via_smfe(matvec, rmatvec, n, m, declarations, column_kind,
                                     primal_scalar_metric, report, smfe_equilibration,
@@ -1447,7 +1424,6 @@ def construct_metric(matvec, rmatvec, n, m, blocks, slices, *,
         primal_block=primal_block, updates=updates, probes=probes, seed=seed, safety=safety,
         mu=mu, box=box, shift=shift, domain=domain, smfe_iters=smfe_iters,
         smfe_probes=smfe_probes, smfe_schedule=smfe_schedule, cache_operators=cache_operators,
-        well_conditioned=well_conditioned,
         metric_initial={i: v for i, v in (metric_initial or {}).items() if i not in declined},
         payoff=None)
     rebuilt[4]["payoff"] = {**section, "declined": declined,
@@ -1867,8 +1843,8 @@ def _construct_via_geodesic(matvec, rmatvec, n, m, declarations, column_kind, co
             entry["shape"] = declared[d.index].describe()
         effective.append(entry)
     if column_full:
-        # T = c (I kron S): the carrier c is ONE scalar (the representation the
-        # well-conditioned skip and a uniform sigma already use) and the shape
+        # T = c (I kron S): the carrier c is ONE scalar (the representation a
+        # uniform sigma already uses) and the shape
         # S travels once, as the row side's (Q, w) carrier, decoded on the host
         # in float64 (one k x k eigh). from_matrix re-checks the domain.
         tau = np.asarray(factor, np.float64)

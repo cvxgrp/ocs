@@ -30,13 +30,17 @@ SLOPES = np.float32([0.0, 1.0, 4.0])
 INTERCEPTS = np.float32([0.0, -1.0, -7.0])
 
 
-def flow_family(N, K, sqrt_mu=0.03):
+def flow_family(N, K, mu=9e-4, ridge=None):
+    """The kernel's family, with the ridge (mu/2)||x||^2 written as the
+    examples write it, an identity term with a scaled block."""
     V, E = N.shape
     n = E * K
     x = ocs.Variable(n)
     rhs = ocs.Parameter("rhs")
+    if ridge is None:
+        ridge = ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu))
     return ocs.minimize([ocs.nonneg(x),
-                         ocs.sum_squares(ocs.Diagonal(np.float32(sqrt_mu) * np.ones(n, np.float32)) @ x),
+                         ridge,
                          ocs.equality(ocs.MultiCommodityFlow(N, K, execution="xla") @ x - rhs),
                          ocs.pwl(ocs.CommoditySum(E, K) @ x, SLOPES, INTERCEPTS)])
 
@@ -116,6 +120,36 @@ def test_the_flow_kernel_refuses_another_form():
                          ocs.pwl(ocs.CommoditySum(60, K) @ x, SLOPES, INTERCEPTS)])
     with pytest.raises(ValueError, match="flow_step takes"):
         prob.compile(max_blocks=2, iteration_kernel=INTERPRET, **OPTIONS)
+
+
+def test_the_flow_kernel_refuses_a_diagonal_ridge_and_names_the_identity_form():
+    """The kernel reads nothing from the ridge's operator (2026-12-09): a ridge
+    written through ocs.Diagonal is refused, never read entry by entry, and the
+    error says how to write it."""
+    N = incidence(20, 60)
+    K = 2
+    n = 60 * K
+    x = ocs.Variable(n)
+    diagonal = ocs.sum_squares(ocs.Diagonal(np.float32(0.03) * np.ones(n, np.float32)) @ x)
+    prob = flow_family(N, K, ridge=diagonal)
+    with pytest.raises(ValueError, match=r"flow_step takes the ridge as an identity term.*"
+                                         r"ocs\.Identity\(n\), ocs\.SumSquares\(\)\.scaled\(mu\)"):
+        prob.compile(max_blocks=2, iteration_kernel=INTERPRET, **OPTIONS)
+
+
+@pytest.mark.parametrize("block", [ocs.SumSquares(), ocs.SumSquares().scaled(4e-2)])
+def test_the_flow_kernel_takes_the_ridge_scale_from_the_block(block):
+    """The scale of the ridge comes from its block alone: unscaled and scaled
+    sums of squares both follow the plain iterates."""
+    N = incidence(20, 60)
+    K = 3
+    data = flow_data(N, K)
+    ridge = ocs.ir.Term(ocs.Identity(60 * K), block)
+    plain = flow_family(N, K, ridge=ridge).compile(max_blocks=4, tol=1e-9, **OPTIONS).solve_instance(data)
+    fused = flow_family(N, K, ridge=ridge).compile(max_blocks=4, tol=1e-9, iteration_kernel=INTERPRET,
+                                                   **OPTIONS).solve_instance(data)
+    assert rel(fused.x, plain.x) < 1e-3
+    assert rel(fused.y, plain.y) < 1e-3
 
 
 def test_the_flow_kernel_requires_standard_pdhg():

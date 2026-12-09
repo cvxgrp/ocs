@@ -238,7 +238,10 @@ def test_krylov_chunks_do_not_change_the_arithmetic(lasso):
     w = many.refinement["work"]
     assert w["operator_applications"] == (w["correction_operator_applications"]
                                           + w["assessment_operator_applications_upper_bound"] + 2)
-    assert w["correction_operator_applications"] == 2 * w["cg_iterations"] + 5
+    # two products per Krylov iteration, two before and two after the solve,
+    # and two per Rademacher probe of the Jacobi diagonal
+    assert w["correction_operator_applications"] == (2 * w["cg_iterations"] + 4
+                                                     + 2 * refine_auto.JACOBI_PROBES)
 
 
 def test_krylov_iteration_limit_stops_at_a_chunk_boundary(lasso):
@@ -255,7 +258,8 @@ def test_krylov_iteration_limit_stops_at_a_chunk_boundary(lasso):
 def test_operator_budget_clamps_the_krylov_allowance(lasso):
     assessment = lasso["comp"]._objective_bound.operator_applications_bound(
         lasso["comp"]._bound_rounds)
-    cap = 5 + assessment + 2 + 2 * 4      # room for 4 iterations after all guards
+    fixed = 4 + 2 * refine_auto.JACOBI_PROBES      # the products around the solve and the probes
+    cap = fixed + assessment + 2 + 2 * 4           # room for 4 iterations after all guards
     s = _stage(lasso, RefineBudget(max_operator_applications=cap))
     r = s.refinement
     assert r["admission"]["planned"]["krylov_iteration_allowance"] == 4

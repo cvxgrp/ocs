@@ -675,11 +675,13 @@ def test_compact_layout_folds_the_cost_through_T():
 
 # ------------------------------- refutation D1: the well-conditioned skip
 def test_a_well_conditioned_family_still_builds_the_declared_shape():
-    """Refutation D1. On a family whose dual operators all certify
-    well_conditioned (FFTMask), the natural construct declaration (the opt-in
-    construct path) takes the scalar skip. A declared ('full', k) must NOT: it is
-    built by the geodesic regime and applied, never replaced by one scalar
-    under the name of a k x k class."""
+    """Refutation D1. On a family whose dual operators all declare
+    well_conditioned (FFTMask), the construct path builds its metric from
+    products as on any family (2026-12-09: the scalar skip on the declared
+    flag is removed).  The natural declaration runs SMFE and hands the solver
+    the bytes equilibrate='sgd' hands it.  A declared ('full', k) is built by
+    the geodesic regime and applied, never replaced by one scalar under the
+    name of a k x k class."""
     n, k = 16, 4
     rng = np.random.default_rng(21)
     idx1 = np.sort(rng.choice(n, size=6, replace=False))
@@ -688,9 +690,14 @@ def test_a_well_conditioned_family_still_builds_the_declared_shape():
     prob = ocs.minimize([ocs.sum_squares(ocs.FFTMask(idx1, n) @ x + ocs.Parameter("a")),
                          ocs.nonneg(ocs.FFTMask(idx2, n) @ x + ocs.Parameter("b"))],
                         cost=ocs.Parameter("c"))
+    _CAPTURED.clear()
+    prob.compile(equilibrate="sgd", max_blocks=4, tol=1e-3)
+    shipped_steps = dict(_CAPTURED[-1])
     plain = build(prob)
-    assert plain.meta["metric_construction"]["regime"] == "scalar"     # the skip is reached
-    assert plain.applied["tau"].ndim == 0
+    record = plain.meta["metric_construction"]
+    assert record["regime"] == "smfe" and record["bit_identical_to_sgd"] is True
+    assert plain.applied["tau"].tobytes() == shipped_steps["tau"].tobytes()
+    assert plain.applied["sigma"].tobytes() == shipped_steps["sigma"].tobytes()
     comp = build(prob, metric_columns=("full", k))
     report = comp.meta["metric_construction"]
     assert report["regime"] == "geodesic"
