@@ -8,6 +8,11 @@ on:
   # to the docs build are checked before they reach main and the published site.
   pull_request:
 
+# The deploy step pushes the built site to the gh-pages branch, so the token
+# needs write access to the repository contents, whatever the repo default is.
+permissions:
+  contents: write
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
