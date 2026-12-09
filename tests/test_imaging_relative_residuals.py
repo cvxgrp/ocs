@@ -62,10 +62,13 @@ def dense_D(shape):
     return np.stack([numpy_D(e, shape) for e in np.eye(n)], axis=1)
 
 
-def general_definition(shape, idx, b, x, w, a1=1.0, a2=1.0, gamma=1.0):
+def general_definition(shape, idx, b, x, w, a1=1.0, a2=1.0, gamma=1.0, norms=None):
     """make_pair_residual_components on the (rescaled) family's blocks.
 
     Dense F and D are test scaffolding: the evaluator sees only products.
+    ``norms`` are the family's block norms (``StreamingImaging.operator_norms``,
+    power estimates from products since 2026-12-08), passed to the general
+    definition as its ``block_norms``.
     The smooth block's dual is its gradient at s_1, as the general path's
     dual repair sets it; the TV dual is gamma/alpha_2 times w.
     """
@@ -86,10 +89,9 @@ def general_definition(shape, idx, b, x, w, a1=1.0, a2=1.0, gamma=1.0):
         return total, scale
 
     blocks = [SumSquares().scaled(gamma / a1 ** 2), GroupL2(gamma * LAM / a2, group_size=3)]
-    nu_tv = float(np.sqrt(sum(2.0 + 2.0 * np.cos(np.pi / L) for L in shape)))
     evaluate = make_pair_residual_components(lambda v: K @ v, lambda y: K.T @ y, NonNeg(),
                                              blocks, slices, adjoint_with_scale=adjoint_with_scale,
-                                             block_norms=(a1, a2 * nu_tv))
+                                             block_norms=(a1 * norms["data"], a2 * norms["tv"]))
     x64 = jnp.asarray(x, jnp.float64)
     l = jnp.concatenate([-a1 * jnp.asarray(b, jnp.float64), jnp.zeros(m2)])
     s1 = F @ x64 + l[:m1]
@@ -109,7 +111,7 @@ def test_residuals_are_the_general_path_definition_for_these_blocks():
     x, w = pair()
     report = fam.residual_report((x, None, None, w))
     with jax.enable_x64():
-        e_p, e_d = general_definition(SHAPE, idx, b, x, w)
+        e_p, e_d = general_definition(SHAPE, idx, b, x, w, norms=fam.operator_norms)
     assert report["accuracy_criterion"] == "relative_residuals" and report["finite"]
     assert report["relative_primal_residual"] == pytest.approx(e_p, rel=1e-9)
     assert report["relative_dual_residual"] == pytest.approx(e_d, rel=1e-9)
@@ -126,7 +128,7 @@ def test_relative_residuals_do_not_change_under_rescaling(a1, a2, gamma, seed):
     scaled = fam.residual_report((x, None, None, w), data_scale=a1, tv_scale=a2,
                                  objective_scale=gamma)
     with jax.enable_x64():
-        e_p, e_d = general_definition(SHAPE, idx, b, x, w, a1, a2, gamma)
+        e_p, e_d = general_definition(SHAPE, idx, b, x, w, a1, a2, gamma, norms=fam.operator_norms)
     for key, reference in (("relative_primal_residual", e_p), ("relative_dual_residual", e_d)):
         assert np.isfinite(base[key])
         assert scaled[key] == pytest.approx(base[key], rel=1e-9)
@@ -245,3 +247,23 @@ def test_streaming_pdhg_checks_the_residuals_on_its_schedule():
     # The zero start: x = 0 cannot meet the criterion. The pair at the minimizers
     # has dual residual 0 and primal ratio ||b|| / ||b|| = 1 on the data block.
     assert first["relative_primal_residual"] == pytest.approx(1.0) and not first["accepts"]
+
+
+def test_the_norms_are_power_estimates_from_products():
+    """The step norm and the block norms against dense SVDs (reference side only)."""
+    fam, idx, _b = family(slab_bytes=192)
+    F = dense_F(SHAPE, idx)
+    Dm = dense_D(SHAPE)
+    top = float(np.linalg.norm(np.vstack([F, Dm]), 2))
+    f_top, d_top = float(np.linalg.norm(F, 2)), float(np.linalg.norm(Dm, 2))
+    norms = fam.operator_norms
+    assert norms["stacked_iters"] >= 100 and norms["block_iters"] == 20
+    # power estimates are lower bounds, float32 rounding aside
+    assert 0.99 * top <= norms["stacked"] <= top * (1 + 1e-5), (norms["stacked"], top)
+    assert 0.999 * f_top <= norms["data"] <= f_top * (1 + 1e-5), (norms["data"], f_top)
+    assert 0.9 * d_top <= norms["tv"] <= d_top * (1 + 1e-5), (norms["tv"], d_top)
+    assert fam.tau * fam.sigma * top ** 2 < 1.0
+    # the slab width does not change the estimates beyond rounding
+    other, _i, _b2 = family(slab_bytes=1 << 20)
+    for key in ("stacked", "data", "tv"):
+        assert other.operator_norms[key] == pytest.approx(norms[key], rel=1e-5)

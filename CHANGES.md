@@ -10,6 +10,33 @@
   compiled family with the problem, so a solve after parameters change value reuses it. tests/test_cvxpy_method.py
   checks that no matrix-stuffing reduction, matrix constructor, or solve path of CVXPY runs, and compares values,
   points, and duals with Clarabel and SCS.
+- 2026-12-08: the default path reads nothing about an operator beyond its products, `matvec` and `rmatvec`.
+  Nothing is folded into the primal step any more: the first identity-operator term without an offset is the
+  primal term, and every other term, a declared `Diagonal` least-squares term included, is a dual term in declared
+  order (`FOLD_POLICY`, recorded in `meta["routing"]`), so a plain compile and a `("given", ...)` compile of one
+  family have the same dual rows. The default `equilibrate="sgd"` runs SMFE on every family, also when every
+  operator declares `well_conditioned`, a flag that only `equilibrate="construct"` now reads. A constant ridge
+  `(mu/2)||x||^2` is written as a term through `ocs.Identity`, which the examples now do. tests/test_default_operator_only.py
+  compiles each of its problems with the shipped operator class and with an opaque
+  `LinearOperator.from_forward` wrapper of the same forward map, and asserts that the default path cannot tell
+  them apart.
+- 2026-12-08: three opt-in paths are now products-only as well. `equilibrate="exact"` estimates the squared row
+  and column sums of the scaled operator inside its RAS alternation from random sign probes through `matvec` and
+  `rmatvec` (the SMFE estimator), on every family, instead of calling `sq_matvec` and `sq_rmatvec`. The
+  log iterates of the second half are averaged, and the scaled norm at the safety factor is kept
+  (tests/test_exact_equilibration_products.py). The construction of `spatial_full` takes the block moment
+  `K T K^T` from a probe sketch, the mean of `w w^T` over `w = K T^{1/2} z` for sign probes `z`
+  (`ocs.prox.spatial_construct.block_moment`, 16 probes per dimension and at least 64, forward products only),
+  instead of one adjoint and one forward product per basis vector (tests/test_product_only_construction.py). The
+  variants take their operator norms from power iterations on their products instead of analytic bounds:
+  the streamed imaging executor (`||[F; D]||` and its two blocks), the streamed and fused flow
+  executors (the incidence operator, formerly `sqrt(2 d_max)`, which is about 30% above the norm, so their steps
+  are now about 30% larger), and the transport interface (the marginal operator, formerly `sqrt(m + n)`). The steps
+  use `STEP_NORM_ITERS = 100` power steps at safety 0.99 (measured shortfall at most 0.4%, against 2.8 to 3.0% on
+  imaging at 20 steps), and the residual tests' block norms use 20, as the compiled path does. The imaging
+  hybrids that use a Fourier symbol (the modules `ocs.solver.imaging_hybrid_tight`, `imaging_hybrid_oponly` and
+  `imaging_hybrid_clipped_oponly`, and `ocs.variants.OperatorOnlyHybrid`) are labeled structure-using in their
+  documentation, their classes carry `structure_using = True`, and they are otherwise unchanged.
 
 ## 0.3.9 (2026-11-18)
 

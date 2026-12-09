@@ -2656,32 +2656,11 @@ class CGCompiledFamily:
 
 
 FOLD_POLICY = (
-    "a compile without an explicit metric mapping (equilibrate a string other than "
-    "'construct'; no block_metrics, metric_classes or metric_columns) folds the first "
-    "explicit nonsingular diagonal least-squares term without an offset into the primal "
-    "step when the family declares no identity-operator primal term and has at least two "
-    "non-identity terms. Under an explicit metric mapping (equilibrate=('given', tau, "
-    "sigma), block_metrics, metric_classes, metric_columns or equilibrate='construct') "
-    "every non-identity term is a dual term in declared order and nothing is folded, so "
-    "supplied steps and metrics bind to the terms as declared")
-
-
-def _diagonal_by_product(op):
-    """The diagonal of a declared Diagonal operator, taken from one forward product,
-    K 1, so the operator is touched only through its products. For Diagonal,
-    matvec(x) = d * x, and d * 1 = d exactly, so the result equals op.d bit for bit."""
-    return op.matvec(jnp.ones((op.shape[1],), jnp.float32))
-
-
-def _foldable_ridge(term):
-    """The plain routing policy's fold candidate: an explicit nonsingular diagonal
-    least-squares term without an offset. An opaque operator is never inspected:
-    the decision reads the class and the fact Diagonal declares about itself
-    (``nonsingular``), and the folded diagonal comes from one product
-    (_diagonal_by_product)."""
-    return (type(term.op) is Diagonal and type(term.block) is SumSquares
-            and term.offset_fn is None
-            and getattr(term.op, "nonsingular", None) is True)
+    "nothing is folded into the primal step: the first identity-operator term without an "
+    "offset is the primal term (the paper's primal block rule), and every other term is a "
+    "dual term in declared order, with or without an explicit metric mapping, so supplied "
+    "steps and metrics bind to the terms as declared. The routing never reads an "
+    "operator's class, entries or declared facts beyond that identity test")
 
 
 def _dual_term_lines(dual, dual_positions, blocks, slices):
@@ -2690,18 +2669,10 @@ def _dual_term_lines(dual, dual_positions, blocks, slices):
             for j, (t, p, b, (s, e)) in enumerate(zip(dual, dual_positions, blocks, slices))]
 
 
-def _given_layout_note(dual, dual_positions, blocks, slices, m, fold_candidate_position):
+def _given_layout_note(dual, dual_positions, blocks, slices, m):
     """One sentence naming the compiled dual layout, for refusals of supplied steps."""
     note = (f"the compiled model has {m} dual rows: "
             + "; ".join(_dual_term_lines(dual, dual_positions, blocks, slices)) + ". ")
-    if fold_candidate_position is not None:
-        j = dual_positions.index(fold_candidate_position)
-        s, e = slices[j]
-        note += (f"Under an explicit metric mapping nothing is folded into the primal step, so "
-                 f"declared term {fold_candidate_position} ({type(blocks[j]).__name__} over "
-                 f"Diagonal) is dual term {j} here (rows {s}:{e}); a plain compile of this "
-                 f"family (no supplied steps or metrics) folds it into the primal step and has "
-                 f"{m - (e - s)} dual rows. ")
     note += ("Supply one step per dual row of THIS layout, or a dict {dual_term_index: scalar "
              "or (rows,) array} bound to the dual terms by position; the compiled family "
              "records the mapping in meta['routing']")
@@ -2740,7 +2711,7 @@ def _bind_given_sigma(mapping, dual, dual_positions, blocks, slices, m):
     return jnp.concatenate(parts)
 
 
-def _routing_table(family, primal_term_index, folded_term_position, fold_candidate_position,
+def _routing_table(family, primal_term_index,
                    dual, dual_positions, blocks, slices, m, explicit_metric_mapping,
                    step_source, metric_source):
     """Original term -> compiled role -> dual rows -> step and metric source -> witness.
@@ -2758,11 +2729,6 @@ def _routing_table(family, primal_term_index, folded_term_position, fold_candida
                          metric_source=None,
                          witness="none: no dual rows; the block enters the primal step and the "
                                  "coupling condition -K^T y - c in dom g^* is checked on it")
-        elif position == folded_term_position:
-            entry.update(role="primal_folded", dual_term=None, rows=None, step_source="tau",
-                         metric_source=None,
-                         witness="none: no dual rows; the ridge (1/2)||d x||^2 enters the primal "
-                                 "step as its prox and its would-be dual d (d x) is never formed")
         else:
             j = dual_positions.index(position)
             s, e = slices[j]
@@ -2770,8 +2736,7 @@ def _routing_table(family, primal_term_index, folded_term_position, fold_candida
                          metric_source=metric_source(j), witness=f"sol.y[{s}:{e}]")
         rows.append(entry)
     return {"dual_rows": m, "terms": rows, "explicit_metric_mapping": explicit_metric_mapping,
-            "fold_candidate": fold_candidate_position,
-            "folded": folded_term_position is not None, "fold_policy": FOLD_POLICY}
+            "fold_candidate": None, "folded": False, "fold_policy": FOLD_POLICY}
 
 
 def _validate_given_metric(tau, sigma, n, m, blocks, slices, block_metric_terms=(),
@@ -3394,11 +3359,11 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     dict ``{dual_term_index: scalar or (rows,) array}`` bound to the dual terms
     by position (the same indices as ``block_metrics``); every dual term needs
     exactly one entry and a wrong key, a missing term or a wrong length is
-    refused by name. The compiled dual layout is a routing decision:
-    ``FOLD_POLICY`` says when a diagonal least-squares term is folded into the
-    primal step, which happens only WITHOUT an explicit metric mapping, so a
-    plain compile and a ``("given", ...)`` compile of the same family can have
-    different dual row counts. Every compiled family records the mapping in
+    refused by name. The compiled dual layout follows ``FOLD_POLICY``: the
+    first identity-operator term without an offset is the primal term and
+    every other term is a dual term in declared order, so a plain compile and a
+    ``("given", ...)`` compile of the same family have the same dual rows.
+    Every compiled family records the mapping in
     ``meta["routing"]`` (declared term -> role -> dual term -> rows -> step and
     metric source -> witness rows of ``sol.y``), and a refusal of a wrong-length
     ``sigma`` names that layout.
@@ -3637,29 +3602,14 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         else:
             dual.append(t)
             dual_positions.append(position)
-    # An explicitly declared diagonal least-squares term has a coordinatewise
-    # primal prox. Folding it avoids imposing a gratuitous exact adjoint
-    # cancellation on its auxiliary dual. The represented coefficients and
-    # objective are unchanged. Preserve existing primal choices and indexed
-    # metric declarations; never inspect an opaque operator to find a matrix.
-    # The policy is FOLD_POLICY, recorded with the routing in meta["routing"]:
-    # an explicit metric mapping (supplied steps or metrics, or a constructed
-    # metric) binds to the terms as declared, so nothing is folded under one.
+    # Operator only: nothing else is moved into the primal step. A term through
+    # any operator other than the identity, a diagonal included, stays a dual
+    # term, so the routing never reads an operator's class, entries or declared
+    # facts (FOLD_POLICY, recorded with the routing in meta["routing"]).
     folded_diagonal_quadratic = False
-    folded_term_position = fold_candidate_position = None
     explicit_metric_mapping = (block_metrics is not None or metric_classes is not None
                                or metric_columns is not None
                                or not isinstance(equilibrate, str) or equilibrate == "construct")
-    if g_block is None and len(dual) > 1:
-        fold_candidate = next((i for i, t in enumerate(dual) if _foldable_ridge(t)), None)
-        if fold_candidate is not None:
-            fold_candidate_position = dual_positions[fold_candidate]
-            if not explicit_metric_mapping:
-                t = dual[fold_candidate]
-                g_block = t.block.precomposed(a=_diagonal_by_product(t.op))
-                dual.pop(fold_candidate)
-                folded_term_position = dual_positions.pop(fold_candidate)
-                folded_diagonal_quadratic = True
     if not dual:
         raise ValueError("need at least one term through a non-identity operator")
 
@@ -3737,11 +3687,10 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         return sum(op.rmatvec(y[s:e]) for op, (s, e) in zip(ops, slices))
 
     # ---- matrix-free equilibration (once) -------------------------------
-    # operator-aware skip: if every dual operator is already well conditioned
-    # (e.g. an orthonormal transform), equilibration has nothing to do.
+    # The default equilibrate="sgd" runs SMFE on every family: the scaling comes
+    # from products alone, never from a fact an operator declares about itself.
+    # The declared flag is read only by the opt-in equilibrate="construct" path.
     well_conditioned_ops = all(getattr(op, "well_conditioned", False) for op in ops)
-    if equilibrate == "sgd" and well_conditioned_ops:
-        equilibrate = "scalar"
 
     # A scalar-class primal block (every cone, GroupL2, L2, a default ProxBlock)
     # accepts one primal step. Constructors that can solve their problem with
@@ -3776,25 +3725,13 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         # NaN. Refuse it here, on concrete values, before anything is traced.
         _validate_given_metric(tau, sigma, n, m, blocks, slices, tuple(term_metrics),
                                layout_note=_given_layout_note(dual, dual_positions, blocks, slices,
-                                                              m, fold_candidate_position))
-    elif equilibrate == "exact":                 # deterministic RAS via the squared-operator oracle
-        if all(hasattr(op, "sq_matvec") for op in ops):
-            from ..solver.equilibrate_exact import exact_equilibration
-
-            def sq_mv(x):
-                return jnp.concatenate([op.sq_matvec(x) for op in ops])
-
-            def sq_rmv(y):
-                return sum(op.sq_rmatvec(y[s:e]) for op, (s, e) in zip(ops, slices))
-
-            tau, sigma, scaled_norm = exact_equilibration(
-                sq_mv, sq_rmv, matvec, rmatvec, n, m, scalar_spans)
-        else:                                     # structure absent: stochastic fallback
-            tau, sigma, scaled_norm, equil_diag = smfe_equilibration(
-                matvec, rmatvec, n, m, scalar_spans, diagnostics=True,
-                probes=smfe_probes, iters=smfe_iters, schedule=smfe_schedule,
-                tie_columns=primal_scalar_metric, _cache_operators=tuple(ops))
-            primal_metric_tie = "construction" if primal_scalar_metric else None
+                                                              m))
+    elif equilibrate == "exact":                 # RAS alternation from operator products
+        # The squared row and column sums are estimated with random sign
+        # probes through matvec and rmatvec, on every family: no operator's
+        # entries, arrays or declared facts are read.
+        from ..solver.equilibrate_exact import exact_equilibration
+        tau, sigma, scaled_norm = exact_equilibration(matvec, rmatvec, n, m, scalar_spans)
     elif construct:                              # DECLARED class: build the metric
         # The caller declared what it wants; ocs.solver.metric_construct builds
         # it from operator products only and reports exactly what it built. A
@@ -3879,7 +3816,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
             tau = jnp.asarray(t0, jnp.float32)
             sigma = jnp.asarray(s0, jnp.float32)
     else:
-        raise ValueError("equilibrate must be 'scalar', 'diagonal', 'sgd', 'diagpp', "
+        raise ValueError("equilibrate must be 'scalar', 'diagonal', 'sgd', 'diagpp', 'exact', "
                          "'construct', or ('given', tau, sigma[, scaled_norm])")
 
     if primal_weight != 1.0:
@@ -6255,7 +6192,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         return "scalar tier: diag(sigma) on these rows"
 
     meta["routing"] = _routing_table(
-        family, primal_term_index, folded_term_position, fold_candidate_position,
+        family, primal_term_index,
         dual, dual_positions, blocks, slices, m, explicit_metric_mapping,
         _step_source, _metric_source)
     meta["gap_check_schedule"] = {"max_checks": gap_checks, "growth": gap_check_growth,

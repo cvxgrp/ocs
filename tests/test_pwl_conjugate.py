@@ -390,13 +390,15 @@ def _family(slopes, intercepts, seed, m=40, n=8):
     b = (A @ rng.normal(size=n) + .3 * rng.normal(size=m)).astype(F32)
     d = F32(np.sqrt(.05)); mu = float(d) ** 2
     x = ocs.Variable(n)
-    fam = ocs.minimize([ocs.sum_squares(ocs.Diagonal(np.full(n, d, F32)) @ x),
+    # The ridge (mu/2)||x||^2, mu = d^2, is the identity-operator primal term.
+    fam = ocs.minimize([ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu)),
                         ocs.pwl(ocs.Dense(-A) @ x + ocs.Parameter("b"), slopes, intercepts)])
     return fam, A, b, mu
 
 
 def _same_pair64(A, b, mu, s, r, x, y):
-    """Independent float64 criterion (7) at the returned pair (x, y)."""
+    """Independent float64 criterion (7) at the returned pair (x, y), with y the PWL
+    rows (the ridge dual is eliminated in closed form)."""
     xx, yy = np.asarray(x, np.float64), np.asarray(y, np.float64)
     A64, b64 = A.astype(np.float64), b.astype(np.float64)
     P = np.sum(_g64(np.asarray(s, np.float64), np.asarray(r, np.float64), b64 - A64 @ xx)) + .5 * mu * (xx @ xx)
@@ -428,8 +430,12 @@ def test_pwl_family_is_solved_under_criterion_7_and_rechecks(case):
     assert report["objective_lower_bound_available"]
     assert comp.acceptance(report)["target_met"]
     # Independent float64 same-pair check.
-    assert comp.meta.get("folded_diagonal_quadratic") and comp.m == A.shape[0]
-    P, D, domain, discrepancy = _same_pair64(A, b, mu, s, r, sol.x, sol.y)
+    # The ridge is the primal term, so the dual rows are the PWL rows. The float64
+    # check eliminates the ridge in closed form and reads those rows.
+    assert comp.meta["routing"]["terms"][0]["role"] == "primal" and comp.m == A.shape[0]
+    s0, e0 = comp.meta["routing"]["terms"][1]["rows"]
+    assert (s0, e0) == (0, A.shape[0])
+    P, D, domain, discrepancy = _same_pair64(A, b, mu, s, r, sol.x, sol.y[s0:e0])
     assert domain and discrepancy <= tol, (P, D, discrepancy)
     assert report["objective_lower_bound"] <= D + 1e-6 * abs(D)     # never above the f64 value
     # Batched route (the scoped float64 assessment under vmap), changed data.
@@ -439,7 +445,7 @@ def test_pwl_family_is_solved_under_criterion_7_and_rechecks(case):
         assert lane.status == "solved"
         rep = comp.objective_bound(lane.x, lane.y, {"b": jnp.asarray(bb)}, recover=False)
         assert comp.acceptance(rep)["target_met"]
-        _P, _D, dom, disc = _same_pair64(A, bb, mu, s, r, lane.x, lane.y)
+        _P, _D, dom, disc = _same_pair64(A, bb, mu, s, r, lane.x, lane.y[s0:e0])
         assert dom and disc <= tol
     assert not jax.config.x64_enabled
 

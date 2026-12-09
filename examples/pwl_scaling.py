@@ -21,7 +21,7 @@ print(f"{'mu':>8s} {'|x|_inf':>10s} {'OCS resid':>11s} {'eps*|x|':>10s} "
 for mu in [1e-3, 1e-2, 1e-1, 1.0, 10.0]:
     x = ocs.Variable(n); bp = ocs.Parameter("b")
     comp = ocs.minimize([
-        ocs.sum_squares(ocs.Diagonal(np.sqrt(mu) * np.ones(n, "f")) @ x),
+        ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu)),
         ocs.pwl(ocs.Identity(n) @ x - bp, SLOPES, INTER),
     ]).compile(block=100, max_blocks=400, tol=1e-9, equilibrate="sgd")
     s = comp.solve_instance({"b": jnp.asarray(b)}); jax.block_until_ready(s.x)

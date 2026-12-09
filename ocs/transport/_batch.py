@@ -62,7 +62,10 @@ def prepare_batch(owner):
     owner._dc, owner._dp, owner._dq = [cp.asarray(z) for z in
                                       (owner._hc, owner._hp, owner._hq)]
     cp.cuda.get_current_stream().synchronize()
-    initialize = jax.jit(jax.vmap(centered_initial_state, in_axes=(0, 0, 0, None)))
+    # The steps use the products-based norm of the marginal operator, computed before tracing.
+    initialize = jax.jit(jax.vmap(lambda c, p, q, mu, nu: centered_initial_state(c, p, q, mu, step_norm=nu),
+                                  in_axes=(0, 0, 0, None, None)))
+    nu = np.float32(owner._step_norm)
     # Donate only the uniquely owned outer state. The inner scalar executable
     # must not independently donate references belonging to the enclosing vmap.
     owner._segment = jax.jit(jax.vmap(make_segment(True, 'pallas', False),
@@ -71,7 +74,7 @@ def prepare_batch(owner):
     owner._screen = jax.jit(jax.vmap(screening, in_axes=(0, 0, 0, 0, None)))
     owner._batch_assess = jax.jit(jax.vmap(_evaluate,
                                          in_axes=(0, 0, 0, 0, 0, 0, None)))
-    owner._reset = jax.jit(lambda old, c, p, q, mu: initialize(c, p, q, mu),
+    owner._reset = jax.jit(lambda old, c, p, q, mu, nu: initialize(c, p, q, mu, nu),
                            donate_argnums=(0,), keep_unused=True)
 
     @jax.jit
@@ -89,7 +92,7 @@ def prepare_batch(owner):
     with jax.enable_x64():
         if not bool(validate(c, p, q)):
             raise ArithmeticError('invalid batch compilation fixture')
-    owner._state = initialize(c, p, q, owner.regularization)
+    owner._state = initialize(c, p, q, owner.regularization, nu)
     owner._state = owner._segment(owner._state, c, p, q, owner.regularization,
                                   jnp.int32(100))
     jax.block_until_ready(owner._state)
@@ -98,7 +101,7 @@ def prepare_batch(owner):
         _residual_reports(owner, c, p, q)
     else:
         _reports(owner, c, p, q)
-    owner._state = owner._reset(owner._state, c, p, q, owner.regularization)
+    owner._state = owner._reset(owner._state, c, p, q, owner.regularization, nu)
     jax.block_until_ready(owner._state)
 
 
@@ -155,7 +158,8 @@ def solve_many_results(owner, data):
                 raise ValueError('every lane must be finite, nonnegative, with positive exactly equal marginal mass')
         record['input_validation_s'] = time.perf_counter()-t
         t = time.perf_counter()
-        owner._state = owner._reset(owner._state, c, p, q, owner.regularization)
+        owner._state = owner._reset(owner._state, c, p, q, owner.regularization,
+                                    np.float32(owner._step_norm))
         jax.block_until_ready(owner._state)
         record['fresh_initialize_s'] = time.perf_counter()-t
         target, reports = 0, []

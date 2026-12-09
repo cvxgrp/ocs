@@ -32,6 +32,7 @@ import numpy as np
 from .nodc_tiled import TiledEngine, choose_slab
 from .nodc_witness import DEFAULTS, SOURCE, REPRESENTATION
 from .imaging_residuals import ImagingResiduals
+from .equilibrate import STEP_NORM_ITERS, power_norm_trace
 
 ACCURACY_CRITERIA = ("relative_residuals", "objective_gap")
 #: The criterion of ``accuracy=None``, read when a family is constructed.
@@ -62,7 +63,13 @@ class StreamingImaging:
     """Owned solve of nonnegative FFT least squares plus isotropic TV, from zero or a supplied start.
 
     Only the exact no-DC, unique-frequency, real-primal family is admitted.
-    The fixed steps obey tau*sigma*||[F;D]||^2 <= 0.99^2 < 1. This selects
+    The fixed steps are tau = sigma = 0.99 / nu (times the primal weight and
+    its inverse), nu the power estimate of ||[F; D]||_2 from the operator's
+    products (``equilibrate.STEP_NORM_ITERS`` steps, slab by slab), so
+    tau*sigma*||[F;D]||^2 <= 0.99^2 up to the estimate's shortfall (at most
+    0.4% where measured).  No analytic norm bound is used (Miria, 2026-12-08).
+    The residual test's block norms ||F|| and ||D|| are 20-step power
+    estimates, as compile estimates block norms.  This selects
     standard PDHG, not the Halpern/SMFE policy used in the lost B200 attempt.
     Stopping decisions use the criterion named by ``accuracy`` (module
     docstring), at ``tol``. Under the objective gap the certifying dual has
@@ -102,25 +109,123 @@ class StreamingImaging:
         if not math.isfinite(primal_weight) or primal_weight <= 0:
             raise ValueError("positive finite primal weight required")
         self.primal_weight = float(primal_weight)
-        base = float(np.float32(.99 / math.sqrt(13.)))
-        self.tau = float(np.float32(base * self.primal_weight))
-        self.sigma = float(np.float32(base / self.primal_weight))
-        if (not math.isfinite(self.tau) or not math.isfinite(self.sigma)
-                or min(self.tau, self.sigma) <= 0
-                or 13. * self.tau * self.sigma >= 1.):
-            raise ValueError("represented steps fail the conservative operator bound")
         D, H, W = self.shape
         # choose_slab counts float64 3-vectors, so double its byte allowance
         # for a float32 TV slab.
         self.T = choose_slab(D, H, W, 2 * int(slab_bytes))
         self.ns = D // self.T
+        self._build_products()
+        self.operator_norms = self._estimate_norms()
+        nu = self.operator_norms["stacked"]
+        base = float(np.float32(.99 / nu))
+        self.tau = float(np.float32(base * self.primal_weight))
+        self.sigma = float(np.float32(base / self.primal_weight))
+        if (not math.isfinite(self.tau) or not math.isfinite(self.sigma)
+                or min(self.tau, self.sigma) <= 0
+                or nu * nu * self.tau * self.sigma >= 1.):
+            raise ValueError("represented steps fail the estimated operator norm")
         self._state = self._data_device = None
         self._used = False
         self._build()
         params = dict(DEFAULTS, ball_margin=1e-7)
         self._engine = TiledEngine(self.shape, self.idx, self.lam,
                                   2 * math.sin(math.pi / (2 * max(self.shape))), params)
-        self._residuals = ImagingResiduals(self.shape, self.T, self._engine, self.b, self.lam)
+        self._residuals = ImagingResiduals(self.shape, self.T, self._engine, self.b, self.lam,
+                                           nu_data=self.operator_norms["data"],
+                                           nu_tv=self.operator_norms["tv"])
+
+    def _build_products(self):
+        """Forward and adjoint products of F and D, slab by slab, for the norm estimates.
+
+        The same maps as the iteration's: the masked unitary FFT of the
+        flattened volume (real then imaginary parts, Hermitian half spectrum)
+        and its adjoint, and the unit-spacing Neumann differences with their
+        adjoint, one slab and a one-plane halo at a time.
+        """
+        D, H, W = self.shape
+        T, n, k = self.T, self.n, self.k
+        slab = T * H * W
+
+        def grad(z):
+            dx = z[1:] - z[:-1]
+            dy = jnp.pad(z[:T, 1:] - z[:T, :-1], ((0, 0), (0, 1), (0, 0)))
+            dz = jnp.pad(z[:T, :, 1:] - z[:T, :, :-1], ((0, 0), (0, 0), (0, 1)))
+            return jnp.stack((dx, dy, dz), -1)
+
+        def adj(w, prev, last):
+            vx, vy, vz = w[..., 0], w[..., 1], w[..., 2]
+            if last:
+                vx = vx.at[-1].set(0)
+            vy = vy.at[:, -1].set(0)
+            vz = vz.at[:, :, -1].set(0)
+            out = jnp.concatenate((prev[None], vx[:-1]), 0) - vx
+            out += jnp.pad(vy[:, :-1], ((0, 0), (1, 0), (0, 0))) - vy
+            out += jnp.pad(vz[:, :, :-1], ((0, 0), (0, 0), (1, 0))) - vz
+            return out
+
+        def halo(x, start, last):
+            if last:
+                z = lax.dynamic_slice(x, (start,), (slab,)).reshape(T, H, W)
+                return jnp.concatenate((z, z[-1:]), 0)
+            return lax.dynamic_slice(x, (start,), (slab + H * W,)).reshape(T + 1, H, W)
+
+        def f_fwd(x, idx):
+            spec = jnp.fft.rfft(x, norm='ortho')
+            half = jnp.minimum(idx, n - idx)
+            z = spec[half]
+            imag = jnp.where(idx > n // 2, -z.imag, z.imag)
+            return jnp.concatenate((z.real, imag))
+
+        def f_adj(u, idx):
+            half = jnp.minimum(idx, n - idx)
+            imag = jnp.where(idx > n // 2, -u[k:], u[k:])
+            endpoint = (half == 0) | ((n % 2 == 0) & (half == n // 2))
+            weight = jnp.where(endpoint, jnp.float32(1), jnp.float32(.5))
+            s = jnp.zeros(n // 2 + 1, jnp.complex64).at[half].add((u[:k] + 1j * imag) * weight)
+            return jnp.fft.irfft(s, n=n, norm='ortho')
+
+        def d_fwd(w, x, plane, last):
+            return lax.dynamic_update_slice(w, grad(halo(x, plane * H * W, last)), (plane, 0, 0, 0))
+
+        def d_adj(out, w, plane, first, last):
+            ws = lax.dynamic_slice(w, (plane, 0, 0, 0), (T, H, W, 3))
+            prev = (jnp.zeros((H, W), jnp.float32) if first else
+                    lax.dynamic_slice(w, (plane - 1, 0, 0, 0), (1, H, W, 1))[0, ..., 0])
+            return lax.dynamic_update_slice(out, adj(ws, prev, last).reshape(-1), (plane * H * W,))
+
+        self._f_gram = jax.jit(lambda x, idx: f_adj(f_fwd(x, idx), idx))
+        self._d_fwd = jax.jit(d_fwd, static_argnames=('last',), donate_argnums=(0,))
+        self._d_adj = jax.jit(d_adj, static_argnames=('first', 'last'), donate_argnums=(0,))
+
+    def _d_gram(self, x):
+        """D^T D x over the slabs: D x into a volume of 3-vectors, then D^T."""
+        w = jnp.zeros((*self.shape, 3), jnp.float32)
+        for s in range(self.ns):
+            w = self._d_fwd(w, x, jnp.int32(s * self.T), last=s == self.ns - 1)
+        out = jnp.zeros(self.n, jnp.float32)
+        for s in range(self.ns):
+            out = self._d_adj(out, w, jnp.int32(s * self.T), first=s == 0,
+                              last=s == self.ns - 1)
+        return out
+
+    def _estimate_norms(self):
+        """Power estimates of ||[F; D]||, ||F|| and ||D|| from products, float32.
+
+        ``stacked`` takes ``STEP_NORM_ITERS`` steps (the steps); ``data`` and
+        ``tv`` take 20, the block norms of the residual test, as compile's
+        ``equilibrate._power_norm``. Every start is ``normal(PRNGKey(0))``.
+        """
+        idx = jnp.asarray(self.idx.astype(np.int32))
+        v0 = jax.random.normal(jax.random.PRNGKey(0), (self.n,), jnp.float32)
+        stacked = power_norm_trace(lambda v: self._f_gram(v, idx) + self._d_gram(v), v0,
+                                   (STEP_NORM_ITERS,))[STEP_NORM_ITERS]
+        data = power_norm_trace(lambda v: self._f_gram(v, idx), v0, (20,))[20]
+        tv = power_norm_trace(self._d_gram, v0, (20,))[20]
+        norms = dict(stacked=stacked, data=data, tv=tv, stacked_iters=STEP_NORM_ITERS,
+                     block_iters=20, source="power estimates from forward and adjoint products")
+        if not all(math.isfinite(norms[key]) and norms[key] > 0 for key in ("stacked", "data", "tv")):
+            raise ValueError(f"the power estimates of the operator norms are not positive: {norms}")
+        return norms
 
     def _build(self):
         D, H, W = self.shape

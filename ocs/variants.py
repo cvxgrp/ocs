@@ -12,12 +12,18 @@ The method is plain PDHG with matrix-free equilibration, and the residual test i
                                           device one slab at a time, with the iterates of PDHG at constant scalar
                                           steps.  ``family.compile(variant="streaming")`` on any other family raises.
 * :class:`OperatorOnlyHybrid`             PDHG followed by ADMM for the same imaging model at the billion-voxel scale.
+                                          STRUCTURE-USING: its x-update fixes the model's known constant null
+                                          direction (a rank-one mean term), so it is not covered by the
+                                          operator-only statement below.
 * :class:`FlowKernel`                     the weighted-log multicommodity flow with the primal pass of each iteration
                                           fused into one GPU kernel (Pallas/Triton): plain PDHG steps, the primal
                                           weight updated for 20 blocks and then held, the flow resident on the device.
 * :class:`StreamedFlow`                   the same iteration with the flow in arc blocks, which may live in host memory.
 
-Every variant accesses each operator only through its products and accepts a point only by the stopping test.
+Every variant except :class:`OperatorOnlyHybrid` accesses each operator only through its products, and every
+variant accepts a point only by the stopping test.  The steps and the residual scales come from power estimates
+of the operator norms from products (``equilibrate.STEP_NORM_ITERS`` steps for the steps, 20 for the residual
+scales), never from an analytic bound (Miria, 2026-12-08).
 """
 from .solver.pdhg_admm import PDHGADMMFamily, compile_pdhg_admm
 

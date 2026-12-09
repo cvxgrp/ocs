@@ -154,7 +154,7 @@ def make_model(args):
         known=(rng.integers(0,9,(E,K))/16).astype(np.float32);d=N@known
         slopes=np.array([.5,1,2,4],np.float32);inter=np.array([0,-.25,-1.25,-4.25],np.float32)
         mu=float(np.float32(1e-3));x=ocs.Variable(n);rhs=ocs.Parameter("d")
-        prob=ocs.minimize([ocs.nonneg(x),ocs.sum_squares(ocs.Diagonal(np.full(n,np.sqrt(mu),np.float32))@x),
+        prob=ocs.minimize([ocs.nonneg(x),ocs.ir.Term(ocs.Identity(n),ocs.SumSquares().scaled(mu)),
                           ocs.equality(ocs.MultiCommodityFlow(N,K)@x-rhs),
                           ocs.pwl(ocs.CommoditySum(E,K)@x,slopes,inter)])
         # Actual model curvature is the float32 diagonal squared.

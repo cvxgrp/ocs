@@ -369,15 +369,13 @@ def test_a_supplied_spatial_full_metric_compiles_and_solves():
     scale = float(plain.meta.get("scaled_norm", 1.0)) or 1.0
     sigma_value = 0.25 / (high * max(scale, 1.0))
     tau = jnp.full((n,), np.float32(0.25 / max(scale, 1.0)))
-    # MIGRATION (0.3.3). Only the scale is borrowed from the plain arm, never its dual
-    # layout: a plain compile folds the diagonal sum_squares term into the primal step
-    # (meta["routing"], FOLD_POLICY in ocs.model.compile), so base.y has n + 1 rows,
-    # while this arm supplies steps and a metric, an explicit metric mapping under
-    # which every non-identity term is a dual term as declared (2 n + 1 rows). Steps
-    # are therefore bound to the dual terms by position: dual term 0 is the
-    # sum_squares term, dual term 1 the cone, the same indices as block_metrics.
-    assert plain.meta["routing"]["folded"] is True
-    assert int(np.asarray(base.y).size) == n + 1
+    # Only the scale is borrowed from the plain arm. Every non-identity term is a
+    # dual term as declared on both arms (FOLD_POLICY in ocs.model.compile), so the
+    # plain arm has the same 2 n + 1 dual rows as this one. Steps are bound to the
+    # dual terms by position: dual term 0 is the sum_squares term, dual term 1 the
+    # cone, the same indices as block_metrics.
+    assert plain.meta["routing"]["folded"] is False
+    assert int(np.asarray(base.y).size) == 2 * n + 1
     sigma = {0: np.float32(0.25 / max(scale, 1.0)),      # the sum_squares rows
              1: np.float32(sigma_value)}                  # the cone rows, Sigma = sigma M
     comp = ball_family(c, A, mu, metric=metric, tau=tau, sigma=sigma)

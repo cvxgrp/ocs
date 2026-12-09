@@ -59,7 +59,7 @@ def cvxpy_ref(n, K, b, N, d, nonneg, equality):
 def ocs_solve(n, Kmat, b, N, d, nonneg, equality):
     x = ocs.Variable(n)
     bp = ocs.Parameter("b")
-    terms = [ocs.sum_squares(ocs.Diagonal(np.sqrt(MU) * np.ones(n, "f")) @ x)]
+    terms = [ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(MU))]
     op = ocs.Dense(Kmat) if Kmat is not None else ocs.Identity(n)
     terms.append(ocs.pwl(op @ x - bp, SLOPES, INTER))
     if nonneg:

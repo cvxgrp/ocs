@@ -676,8 +676,8 @@ def test_compact_layout_folds_the_cost_through_T():
 # ------------------------------- refutation D1: the well-conditioned skip
 def test_a_well_conditioned_family_still_builds_the_declared_shape():
     """Refutation D1. On a family whose dual operators all certify
-    well_conditioned (FFTMask), the shipped path and the natural construct
-    declaration take the scalar skip. A declared ('full', k) must NOT: it is
+    well_conditioned (FFTMask), the natural construct declaration (the opt-in
+    construct path) takes the scalar skip. A declared ('full', k) must NOT: it is
     built by the geodesic regime and applied, never replaced by one scalar
     under the name of a k x k class."""
     n, k = 16, 4

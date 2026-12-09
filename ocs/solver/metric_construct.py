@@ -1465,7 +1465,8 @@ def _attach_spatial_full(matvec, rmatvec, n, m, blocks, slices, declarations, bu
     The run (SMFE or geodesic) has already fixed the primal metric T and one
     uniform dual step on each spatial term.  For each such term the product-only
     constructor of ``ocs.prox.spatial_construct`` builds ``(a, b, Q)`` on the
-    term's rows from ``k`` adjoint and ``k`` forward applications with T in place,
+    term's rows from a sign-probe estimate of its block moment ``A T A^T``
+    (forward applications only, with T in place),
     the carrier joins ``declared`` exactly as a supplied one would, and the
     spectral safety is RE-MEASURED with every carrier applied: one common factor
     then brings the power estimate of ||Sigma^1/2 K T^1/2||_2 back to ``safety``
@@ -1500,7 +1501,8 @@ def _attach_spatial_full(matvec, rmatvec, n, m, blocks, slices, declarations, bu
         metric, crec = _sc.construct_spatial_full(term_matvec, term_rmatvec, k, n, tau, r,
                                                   layout=("soc",), count=count,
                                                   payoff_comparator=comparator,
-                                                  payoff_threshold=payoff)
+                                                  payoff_threshold=payoff,
+                                                  seed=int(d.index))
         report.setdefault("payoff", {"terms": {}})["terms"][int(d.index)] = crec["payoff"]
         declared[d.index] = metric
         low, high = _ss.metric_amplitude(metric)
@@ -1543,8 +1545,9 @@ def _attach_spatial_full(matvec, rmatvec, n, m, blocks, slices, declarations, bu
         "normalization": ("one common factor on tau and sigma so the 15-iteration power estimate of "
                           "||Sigma^1/2 K T^1/2||_2 with every carrier applied equals safety; a power "
                           "estimate is a LOWER bound and the compiler re-measures and refuses at 1"),
-        "operator_only": "the carrier is built from k adjoint and k forward applications of the "
-                         "term's rows with T in place; no entry of K is read"}
+        "operator_only": "the carrier is built from a sign-probe estimate of the term's block "
+                         "moment A T A^T, forward applications only with T in place; no entry, "
+                         "row or column of K is formed"}
     report["measured_scaled_norm"] = measured * factor
     products = report.get("operator_products")
     if isinstance(products, dict):

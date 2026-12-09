@@ -48,7 +48,8 @@ with data, for each block :math:`i = 1, \ldots, B`,
        :ref:`guide:Proximal blocks`
 
 OCS reaches each :math:`K_i` only through the products :math:`K_i x` and
-:math:`K_i^T y`, so its matrix is never formed.
+:math:`K_i^T y` on its default path, so its matrix is never formed.
+The few options that read more are listed in :ref:`guide:Accuracy`.
 A problem family, with fixed operators and changing data, is compiled once
 and then solved for many instances, one at a time or as a batch.
 OCS uses the primal-dual hybrid gradient method (PDHG) with a matrix-free
@@ -67,9 +68,10 @@ The default tolerance is ``tol=1e-3``.
 Features
 --------
 
-* **Operator-native**: each operator is a function, reached only through its
-  forward and adjoint products, and on the default path no array of an
-  operator is read. See :ref:`guide:Accuracy` for the opt-in paths that do.
+* **Operator-native**: each operator is a function. On the default path it is
+  reached only through its forward and adjoint products, and no array, class
+  or declared fact of an operator is read. See :ref:`guide:Accuracy` for the
+  opt-in paths that read more.
 * **Built for GPUs**: OCS runs on JAX, with the iterates in single precision
   on an NVIDIA GPU, and small problems also run on a CPU.
 * **Compile once, solve many**: a family is compiled once, and each instance

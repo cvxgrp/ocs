@@ -68,7 +68,7 @@ def run_ocs(N, K, d):
     dp = ocs.Parameter("d")
     prob = ocs.minimize([
         ocs.nonneg(x),
-        ocs.sum_squares(ocs.Diagonal(np.sqrt(MU) * np.ones(n, "f")) @ x),
+        ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(MU)),
         ocs.equality(ocs.MultiCommodityFlow(N, K) @ x - dp),
         ocs.pwl(ocs.CommoditySum(E, K) @ x, SLOPES.astype("f"), INTER.astype("f")),
     ])

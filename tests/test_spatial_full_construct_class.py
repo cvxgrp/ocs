@@ -3,9 +3,9 @@
 Stephen's requirement is one equilibration that handles every declared class
 at once.  Here a second-order cone term declares 'spatial_full' beside the other
 terms' classes in a single ``equilibrate="construct"`` call; the product-only
-constructor builds the carrier on the term's rows from k adjoint and k forward
-applications, the compiler applies it through the same path a supplied carrier
-takes, and the returned point is scored under the default policy.  Unsupported
+constructor builds the carrier on the term's rows from a sign-probe estimate of
+the block moment (forward applications only), the compiler applies it through
+the same path a supplied carrier takes, and the returned point is scored under the default policy.  Unsupported
 requests refuse by name.  No class is ever chosen for the caller.
 
 What the acceptance assertions of this file do and do not claim (2026-10-22).
@@ -144,8 +144,10 @@ def test_spatial_full_is_constructed_and_applied_through_one_call():
     assert decl["cone"]["class"] == "spatial_full" and decl["cone"]["algebra"] == "soc"
     rec = report["spatial_full"]["terms"][0]
     k = decl["cone"]["k"]
-    assert rec["products"]["total_operator_applications"] == 2 * k      # k adjoint + k forward
-    assert rec["products"]["forward_applications"] == k
+    p = sc.default_probes(k)                                              # sign probes, forward only
+    assert rec["products"]["total_operator_applications"] == p
+    assert rec["products"]["forward_applications"] == p
+    assert rec["products"]["adjoint_applications"] == 0
     assert report["spatial_full"]["measured_scaled_norm_with_carrier"] > 0
     eff = comp.meta["effective_metric"]["terms"][0]
     group = eff["metric_sharing_groups"][0]

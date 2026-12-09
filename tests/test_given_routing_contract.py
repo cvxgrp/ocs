@@ -1,24 +1,29 @@
 """The routing contract behind ``equilibrate=("given", tau, sigma)`` (0.3.3).
 
-Since v23 the compiler may fold an explicit nonsingular diagonal least-squares
-term into the primal step (``ocs.model.compile.FOLD_POLICY``). It does so only
-WITHOUT an explicit metric mapping, so a plain compile and a ``("given", ...)``
-compile of the same family can have different dual row counts. This file pins
-the contract that makes that explicit:
+The compiler routes by one rule (``ocs.model.compile.FOLD_POLICY``): the first
+identity-operator term without an offset is the primal term, and every other
+term is a dual term in declared order. Nothing else is folded into the primal
+step, a diagonal least-squares term included, so the routing never reads an
+operator's class, entries or declared facts, and a plain compile and a
+``("given", ...)`` compile of the same family have the same dual rows. (Until
+2026-12-08 a declared Diagonal ridge was folded into the primal step on a
+plain compile. That read the diagonal's entries and was removed so that the
+default configuration is operator only.) This file pins the contract:
 
 * every compiled family records ``meta["routing"]`` (declared term -> role ->
   dual term -> rows -> step and metric source -> witness rows of ``sol.y``);
 * ``sigma`` may be a dict ``{dual_term_index: scalar or (rows,) array}`` bound
   to the dual terms by position, the same indices as ``block_metrics``;
 * a wrong-length vector, a wrong key, a missing term or a wrong-length entry
-  is refused by name, and the refusal names the compiled layout and the fold.
+  is refused by name, and the refusal names the compiled layout.
 
 The controls: a mixed quadratic/SOC model, the same model with its blocks
-reordered, constructed versus supplied steps on the same effective layout
-(must agree bit for bit), deliberately wrong shapes (must refuse by name), one
-native standard step with the folded ridge against the float64 formula, and
-the zero-iteration refusal of the default objective-gap route on the
-block-metric family of tests/test_quadratic_block_metric.py.
+reordered, the same ridge through a Diagonal and through a Dense diagonal
+(same routing, same steps, same solution), constructed versus supplied steps on
+the same layout (must agree bit for bit), deliberately wrong shapes (must refuse
+by name), one native standard step with the ridge as a dual term against the
+float64 formula, and the zero-iteration refusal of the default objective-gap
+route on the block-metric family of tests/test_quadratic_block_metric.py.
 """
 import hashlib
 import re
@@ -45,10 +50,10 @@ def digest(a):
 def ball_terms(c, A, mu, ridge="diagonal", order="ridge_first"):
     """min c^T x + (mu/2)||x||^2  s.t. ||A x|| <= 1, the showcase's socp_ball shape.
 
-    ``ridge="diagonal"`` writes the ridge as sum_squares(Diagonal(sqrt(mu)) @ x), the
-    fold candidate; ``"identity"`` declares it as the identity-operator primal term
-    (mu * (1/2)||x||^2, the same function); ``"dense"`` writes it through a Dense
-    diagonal matrix, which the policy never folds (an opaque operator is not inspected).
+    ``ridge="diagonal"`` writes the ridge as sum_squares(Diagonal(sqrt(mu)) @ x) and
+    ``"dense"`` through a Dense diagonal matrix: both are dual terms, routed alike.
+    ``"identity"`` declares it as the identity-operator primal term
+    (mu * (1/2)||x||^2, the same function).
     """
     n = c.size
     x = ocs.Variable(n)
@@ -96,48 +101,49 @@ def roles(comp):
 
 
 # ================================= 1. the mixed quadratic / SOC model routes
-def test_plain_compile_folds_the_diagonal_ridge_and_an_explicit_mapping_does_not():
+def test_the_diagonal_ridge_is_a_dual_term_with_or_without_an_explicit_mapping():
     c, A, mu = ball_data()
     plain = ball_terms(c, A, mu).compile(tol=1e-5, max_blocks=200)
     routing = plain.meta["routing"]
-    assert plain.meta["folded_diagonal_quadratic"] is True
-    assert routing["folded"] is True and routing["fold_candidate"] == 0
+    assert plain.meta["folded_diagonal_quadratic"] is False
+    assert routing["folded"] is False and routing["fold_candidate"] is None
     assert routing["explicit_metric_mapping"] is False
-    assert routing["dual_rows"] == plain.m == N + 1
-    assert roles(plain) == ["primal_folded", "dual"]
-    assert routing["terms"][0]["rows"] is None and routing["terms"][0]["dual_term"] is None
-    assert "never formed" in routing["terms"][0]["witness"]
+    assert routing["dual_rows"] == plain.m == 2 * N + 1
+    assert roles(plain) == ["dual", "dual"]
+    assert routing["terms"][0]["rows"] == [0, N] and routing["terms"][0]["dual_term"] == 0
+    assert routing["terms"][0]["witness"] == f"sol.y[0:{N}]"
     assert routing["terms"][1] == {
         "declared_term": 1, "op": "Dense", "block": "SecondOrderCone", "offset": True,
-        "role": "dual", "dual_term": 0, "rows": [0, N + 1], "step_source": "equilibrate='sgd'",
-        "metric_source": "scalar tier: diag(sigma) on these rows", "witness": f"sol.y[0:{N + 1}]"}
+        "role": "dual", "dual_term": 1, "rows": [N, 2 * N + 1], "step_source": "equilibrate='sgd'",
+        "metric_source": "scalar tier: diag(sigma) on these rows", "witness": f"sol.y[{N}:{2 * N + 1}]"}
     assert routing["fold_policy"] == cm.FOLD_POLICY
     tau = jnp.full((N,), F32(0.01))
     given = ball_terms(c, A, mu).compile(tol=1e-5, max_blocks=200,
                                          equilibrate=("given", tau, jnp.full((2 * N + 1,), F32(0.1))))
     routing = given.meta["routing"]
     assert given.meta["folded_diagonal_quadratic"] is False
-    assert routing["folded"] is False and routing["fold_candidate"] == 0
+    assert routing["folded"] is False and routing["fold_candidate"] is None
     assert routing["explicit_metric_mapping"] is True
     assert routing["dual_rows"] == given.m == 2 * N + 1
     assert roles(given) == ["dual", "dual"]
     assert routing["terms"][0]["rows"] == [0, N] and routing["terms"][0]["step_source"] == f"given sigma[0:{N}]"
     assert routing["terms"][1]["rows"] == [N, 2 * N + 1] and routing["terms"][1]["witness"] == f"sol.y[{N}:{2 * N + 1}]"
-    # a family with an identity primal term has no fold candidate on either path
+    # a family with an identity primal term routes that term to the primal step
     identity = ball_terms(c, A, mu, ridge="identity").compile(tol=1e-5, max_blocks=200)
     assert identity.meta["routing"]["fold_candidate"] is None and roles(identity) == ["primal", "dual"]
     assert identity.m == N + 1
-    # an opaque (Dense) diagonal is never inspected, so it is never folded
+    # the same ridge through a Dense diagonal routes exactly like the Diagonal one
     dense = ball_terms(c, A, mu, ridge="dense").compile(tol=1e-5, max_blocks=200)
     assert dense.meta["routing"]["fold_candidate"] is None and roles(dense) == ["dual", "dual"]
-    assert dense.m == 2 * N + 1
+    assert dense.m == plain.m == 2 * N + 1
+    assert [t["rows"] for t in dense.meta["routing"]["terms"]] == \
+           [t["rows"] for t in plain.meta["routing"]["terms"]]
 
 
 # ========================================= 2. refusals, deterministic by name
-def test_a_sigma_of_the_plain_layout_is_refused_by_name_on_the_explicit_layout():
+def test_a_wrong_length_sigma_is_refused_by_name_with_the_compiled_layout():
     c, A, mu = ball_data()
-    plain = ball_terms(c, A, mu).compile(tol=1e-5, max_blocks=200)
-    sigma = np.full(plain.m, F32(0.1))                         # the 25 rows of the FOLDED layout
+    sigma = np.full(N + 1, F32(0.1))                           # one block's rows, not the layout's 49
     with pytest.raises(ValueError) as err:
         ball_terms(c, A, mu).compile(tol=1e-5, max_blocks=200,
                                      equilibrate=("given", jnp.full((N,), F32(0.01)), jnp.asarray(sigma)))
@@ -145,8 +151,6 @@ def test_a_sigma_of_the_plain_layout_is_refused_by_name_on_the_explicit_layout()
     for needle in ("sigma has shape (25,)", "broadcast to (49,)", "the compiled model has 49 dual rows",
                    "dual term 0 = declared term 0 (SumSquares over Diagonal, rows 0:24)",
                    "dual term 1 = declared term 1 (SecondOrderCone over Dense, rows 24:49)",
-                   "nothing is folded into the primal step",
-                   "folds it into the primal step and has 25 dual rows",
                    "meta['routing']"):
         assert needle in message, needle
 
@@ -208,10 +212,11 @@ def test_reordered_blocks_bind_by_declared_position():
     c, A, mu = ball_data()
     plain = ball_terms(c, A, mu, order="cone_first").compile(tol=1e-5, max_blocks=200)
     routing = plain.meta["routing"]
-    assert routing["folded"] is True and routing["fold_candidate"] == 1
-    assert roles(plain) == ["dual", "primal_folded"]
+    assert routing["folded"] is False and routing["fold_candidate"] is None
+    assert roles(plain) == ["dual", "dual"]
     assert routing["terms"][0]["dual_term"] == 0 and routing["terms"][0]["rows"] == [0, N + 1]
-    assert plain.m == N + 1
+    assert routing["terms"][1]["dual_term"] == 1 and routing["terms"][1]["rows"] == [N + 1, 2 * N + 1]
+    assert plain.m == 2 * N + 1
     tau = jnp.full((N,), F32(0.01))
     s_cone, s_ridge = F32(0.02), F32(0.01)
     given = ball_terms(c, A, mu, order="cone_first").compile(
@@ -251,26 +256,27 @@ def test_constructed_steps_resupplied_on_the_same_layout_reproduce_the_solve_bit
     assert (digest(a.x), digest(a.y), int(a.iters), str(a.status)) == (digest(b.x), digest(b.y), int(b.iters), str(b.status))
 
 
-def test_the_folded_plain_compile_matches_the_identity_primal_declaration_of_the_same_ridge():
-    """Folding writes (1/2)||sqrt(mu) x||^2 into the primal step; declaring the ridge as
-    the identity-operator primal term mu * (1/2)||x||^2 is the same splitting. Same
-    operator, same equilibration, so the same steps; the same solve up to the
-    rounding of the two prox implementations (precomposed vs scaled SumSquares)."""
+def test_the_operator_class_does_not_change_the_routing_the_steps_or_the_solution():
+    """The ridge through Diagonal(sqrt(mu)) and through a Dense diagonal matrix is the
+    same operator with the same products. The compiler sees only those products, so
+    the routing is identical, the steps agree up to the rounding of the two products,
+    and both solves land on the same point."""
     c, A, mu = ball_data()
-    folded = ball_terms(c, A, mu).compile(tol=1e-5, max_blocks=4000, block=100, accuracy="residual")
-    tf, sf = applied(folded)
-    declared = ball_terms(c, A, mu, ridge="identity").compile(tol=1e-5, max_blocks=4000, block=100,
-                                                              accuracy="residual")
-    td, sd = applied(declared)
-    assert folded.m == declared.m == N + 1
-    assert folded.meta["routing"]["folded"] and not declared.meta["routing"]["folded"]
-    assert np.array_equal(tf, td) and np.array_equal(sf, sd)
-    a, b = folded.solve_instance({}), declared.solve_instance({})
+    diag = ball_terms(c, A, mu).compile(tol=1e-5, max_blocks=4000, block=100, accuracy="residual")
+    tg, sg = applied(diag)
+    dense = ball_terms(c, A, mu, ridge="dense").compile(tol=1e-5, max_blocks=4000, block=100,
+                                                        accuracy="residual")
+    td, sd = applied(dense)
+    assert diag.m == dense.m == 2 * N + 1
+    assert roles(diag) == roles(dense) == ["dual", "dual"]
+    np.testing.assert_allclose(tg, td, rtol=1e-3)
+    np.testing.assert_allclose(sg, sd, rtol=1e-3)
+    a, b = diag.solve_instance({}), dense.solve_instance({})
     assert str(a.status) == str(b.status) == "solved", (a.status, b.status)
     np.testing.assert_allclose(np.asarray(b.x), np.asarray(a.x), rtol=1e-3, atol=1e-4)
 
 
-# ================== 6. one native standard step with the folded ridge, float64
+# ============= 6. one native standard step with the ridge as a dual term, float64
 def _project_soc(w):
     t, z = w[0], w[1:]
     nz = np.linalg.norm(z)
@@ -282,7 +288,7 @@ def _project_soc(w):
     return np.concatenate([[a * nz], a * z])
 
 
-def test_one_native_standard_step_with_the_folded_ridge_matches_the_float64_formula():
+def test_one_native_standard_step_with_the_ridge_as_a_dual_term_matches_the_float64_formula():
     rng = np.random.default_rng(3)
     n = 6
     d = np.exp(rng.uniform(-0.5, 0.5, n)).astype(F32)
@@ -299,34 +305,22 @@ def test_one_native_standard_step_with_the_folded_ridge_matches_the_float64_form
 
     x0 = rng.normal(size=n).astype(F32)
     B64, e64, d64, c64, x064 = (np.asarray(v, np.float64) for v in (B, e, d, cost, x0))
-    # the folded splitting: the ridge is the primal prox, the cone the only dual term
-    folded = family("diagonal").compile(equilibrate="scalar", pdhg_variant="standard", block=1,
-                                        max_blocks=1, tol=1e-12, accuracy="residual")
-    assert folded.meta["routing"]["folded"] and folded.m == n + 1
-    tau, sigma = (float(np.atleast_1d(v)[0]) for v in _CAPTURED[-1])
-    y0 = (rng.normal(size=n + 1) * 0.1).astype(F32)
-    sol = folded.solve_instance({}, warm_start=(jnp.asarray(x0), jnp.asarray(y0)))
-    v = np.asarray(y0, np.float64) + sigma * (B64 @ x064 + e64)
-    y1 = v - _project_soc(v)                                   # prox of the polar indicator
-    x1 = (x064 - tau * (B64.T @ y1) - tau * c64) / (1 + tau * d64 ** 2)
-    assert int(sol.iters) == 1
-    np.testing.assert_allclose(np.asarray(sol.x), x1, rtol=1e-4, atol=1e-6)
-    np.testing.assert_allclose(np.asarray(sol.y), y1, rtol=1e-4, atol=1e-6)      # cone rows are raw
-    # the unfolded splitting (an opaque Dense diagonal is never folded): its own step
-    unfolded = family("dense").compile(equilibrate="scalar", pdhg_variant="standard", block=1,
-                                       max_blocks=1, tol=1e-12, accuracy="residual")
-    assert not unfolded.meta["routing"]["folded"] and unfolded.m == 2 * n + 1
-    tau_u, sigma_u = (float(np.atleast_1d(v)[0]) for v in _CAPTURED[-1])
-    y0u = (rng.normal(size=2 * n + 1) * 0.1).astype(F32)
-    solu = unfolded.solve_instance({}, warm_start=(jnp.asarray(x0), jnp.asarray(y0u)))
-    y0u64 = np.asarray(y0u, np.float64)
-    y_ridge = (y0u64[:n] + sigma_u * (d64 * x064)) / (1 + sigma_u)
-    vu = y0u64[n:] + sigma_u * (B64 @ x064 + e64)
-    y_cone = vu - _project_soc(vu)
-    x1u = x064 - tau_u * (d64 * y_ridge + B64.T @ y_cone) - tau_u * c64
-    np.testing.assert_allclose(np.asarray(solu.x), x1u, rtol=1e-4, atol=1e-6)
-    assert not np.allclose(x1u, x1, rtol=1e-3, atol=1e-4)      # a different splitting, a different step
-    # the represented problem is the same: both splittings converge to the same point
+    y0 = (rng.normal(size=2 * n + 1) * 0.1).astype(F32)
+    y064 = np.asarray(y0, np.float64)
+    # the ridge is a dual term whichever class carries it: the ridge rows, then the cone rows
+    for ridge in ("diagonal", "dense"):
+        comp = family(ridge).compile(equilibrate="scalar", pdhg_variant="standard", block=1,
+                                     max_blocks=1, tol=1e-12, accuracy="residual")
+        assert not comp.meta["routing"]["folded"] and comp.m == 2 * n + 1
+        tau, sigma = (float(np.atleast_1d(v)[0]) for v in _CAPTURED[-1])
+        sol = comp.solve_instance({}, warm_start=(jnp.asarray(x0), jnp.asarray(y0)))
+        y_ridge = (y064[:n] + sigma * (d64 * x064)) / (1 + sigma)
+        v = y064[n:] + sigma * (B64 @ x064 + e64)
+        y_cone = v - _project_soc(v)                           # prox of the polar indicator
+        x1 = x064 - tau * (d64 * y_ridge + B64.T @ y_cone) - tau * c64
+        assert int(sol.iters) == 1
+        np.testing.assert_allclose(np.asarray(sol.x), x1, rtol=1e-4, atol=1e-6)
+    # the represented problem is the same whichever class carries the ridge
     a = family("diagonal").compile(tol=1e-6, max_blocks=4000, block=50, accuracy="residual").solve_instance({})
     b = family("dense").compile(tol=1e-6, max_blocks=4000, block=50, accuracy="residual").solve_instance({})
     assert str(a.status) == str(b.status) == "solved", (a.status, b.status)

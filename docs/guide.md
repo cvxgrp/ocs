@@ -119,13 +119,15 @@ from that of `f`. Exponential and power cone support is experimental.
 
 OCS has one default stopping test and two options. On the default path,
 compiling a family and solving it with the residual test reach every
-operator `K` only through its forward and adjoint products, and no array of
-an operator is read: the routing reads an operator's class and the facts it
-declares about itself at construction (`Diagonal.nonsingular`,
-`Diagonal.positive`, `Weighted.constant_weight`, `FFTMask.unique_subset`,
-`FFTMask.contains_dc`, `well_conditioned`), and the fold of a diagonal
-least-squares term takes its diagonal from the product `K 1`. The certified
-gap is the opt-in exception. It is evaluated under
+operator `K` only through its forward and adjoint products. No array of an
+operator is read, and neither is its class or any fact it declares about
+itself: the first identity term without an offset is the primal term and
+every other term is a dual term, and the scaling is the stochastic
+matrix-free equilibration, from products. The scaling options
+`equilibrate="exact"` and `metric_classes={i: "spatial_full"}` estimate what
+they need from random sign probes through the same products, and the
+variants take their steps from power estimates of the operator norm. The
+certified gap is the opt-in exception. It is evaluated under
 `accuracy="objective_gap"`, by `certificate()`, `objective_bound()`,
 `validate()` and `report_text()`, by a solve given an anchor that moves the
 point, and at every check of `variant="pdhg_admm"`. For an operator stored as
@@ -134,12 +136,18 @@ its rounding guards and dual routes read those arrays in float64. For the
 transport marginal operator, which stores no arrays, and for the no-DC
 imaging family they use the operator's known structure, including a
 Fourier-symbol preconditioner. An opaque operator is never inspected.
-Three other options read operator data: `equilibrate="exact"` squares the
-entries of `Dense` and `Diagonal` operators, `refine="auto"` squares them and
-builds the support graph of a transport marginal operator, and
+Other options that read more than products: `refine="auto"` squares the
+entries of `Dense` and `Diagonal` operators and builds the support graph of a
+transport marginal operator, `operator_norm="bound"` reads a declared norm
+bound, `equilibrate="construct"` takes one scalar step when every operator
+declares itself well conditioned, and
 `iteration_kernel=ocs.experimental.flow_step` reads the diagonal and the
-sparse arrays of the flow incidence. The validation harness
-`ocs.cvxpy_harness` forms the matrix. The options differ otherwise only in
+sparse arrays of the flow incidence. The specialized transport solver
+centers its starting potentials with a closed-form solve of the marginal
+operator's Gram system, which uses that operator's known structure. The hybrid imaging variants
+(`ocs.variants.OperatorOnlyHybrid`) use the imaging operators' Fourier
+structure. The validation harness `ocs.cvxpy_harness` forms the matrix. The
+options differ otherwise only in
 what they need from the block functions.
 
 **Default: the residual test.** At the returned point `x` and dual `y`, one

@@ -8,14 +8,15 @@ The problem (Zhang and Boyd's weighted-log network flow) is
 with x = vec(G), G in R^{m x n} (arcs x destinations).  This module runs the iteration that
 OCS compiles for that family with
 
-    adaptive_omega=True, equilibrate="scalar", operator_norm="bound", dual_routes=[],
+    adaptive_omega=True, equilibrate="scalar", operator_norm="power", dual_routes=[],
     accuracy="relative_residuals", block=100, dual start y0 = -1, primal start x0 = 0,
 
 in passes over blocks of arcs, so that no full-size temporary exists and the flow can live
 in GPU or host memory.  The steps, start, primal-weight rule, proximal operators and stopping
 test are OCS's; only the evaluation order differs.
 
-    tau = sigma = 0.99 / bound,  bound = sqrt(2 d_max)
+    tau = sigma = 0.99 / nu_step,  nu_step = the power estimate of ||K||_2 from products
+                                  (equilibrate.STEP_NORM_ITERS steps, power_norm_chunked)
     x_hat = Pi_C(x - (tau/omega) K^T y)                      capped simplex, per arc row
     y_hat = prox_{(sigma omega) f*}(y + sigma omega K (2 x_hat - x))   log utility
     (x, y) <- (x, y) + rho ((x_hat, y_hat) - (x, y))
@@ -60,6 +61,7 @@ import jax.numpy as jnp
 
 from ..prox.library import CappedSimplex, LogUtility
 from .stopping import FLOOR
+from .equilibrate import STEP_NORM_ITERS
 from ..model.compile import _check_schedule, _gap_accepts
 
 
@@ -164,11 +166,13 @@ class StreamedFlow:
     def __init__(self, n, tail, head, caps, w_offdiag, *, dtype="float64", block_rows=None,
                  block_bytes=1 << 30, resident_blocks=None, aux="host", rho=1.0, block=100,
                  nu=None, criterion="relative_residuals", gap_schedule="tree",
-                 omega_freeze=None, omega_max_factor=None):
+                 omega_freeze=None, omega_max_factor=None, step_norm=None):
         # nu: ||K||_2 for the floor of the residual test (power_norm_chunked on the instance's
         # own labels, as compile estimates it; computed here when None); criterion:
         # "relative_residuals" or "objective_gap".  omega_freeze: stop the weight update after
         # that many blocks (None: never); omega_max_factor: limit its change per block.
+        # step_norm: the power estimate of ||K||_2 behind the steps (computed here when None,
+        # with power_norm_chunked's own block size, so it does not depend on block_bytes).
         if criterion not in ("relative_residuals", "objective_gap"):
             raise ValueError("criterion must be 'relative_residuals' or 'objective_gap'")
         if not 0.0 < float(rho) < 2.0:
@@ -210,10 +214,15 @@ class StreamedFlow:
         # Stored in float32, the precision of the weights OCS receives; every product with
         # a float64 iterate promotes, so the values are those of a float64 copy (v2 memory).
         self.W = jnp.asarray(W)
-        degree = np.bincount(tail, minlength=n) + np.bincount(head, minlength=n)
-        self.norm_bound = float(np.sqrt(2.0 * degree.max()))
-        bound = math.sqrt(self.norm_bound ** 2)
-        self.tau = self.sigma = 0.99 / bound
+        # Steps from products (Miria, 2026-12-08: no analytic norm on the variants): the power
+        # estimate of ||K||_2 with STEP_NORM_ITERS steps, a lower bound within 0.4% on the
+        # operators measured, where the 20 steps of nu fall up to 0.9% short.  The degree
+        # bound sqrt(2 d_max) used before read the graph and sat about 30% above ||K||.
+        self.step_norm = (power_norm_chunked(n, tail, head, iters=STEP_NORM_ITERS)
+                          if step_norm is None else float(step_norm))
+        if not (math.isfinite(self.step_norm) and self.step_norm > 0):
+            raise ValueError("the power estimate of ||K||_2 must be finite and positive")
+        self.tau = self.sigma = 0.99 / self.step_norm
         if dtype != "float64":
             self.tau = self.sigma = float(np.float32(self.tau))
         self.resident = nb if resident_blocks is None else int(min(nb, resident_blocks))

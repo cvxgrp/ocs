@@ -80,7 +80,7 @@ def run_socp(sz, seed, mu=1e-2):
     c = r.normal(size=n).astype("f"); A = r.normal(size=(n, n)).astype("f")
     x = ocs.Variable(n); cc = ocs.Parameter("c")
     # min c^T x + (mu/2)||x||^2  s.t. ||A x||_2 <= 1  ==  (1, A x) in SOC
-    comp = ocs.minimize([ocs.sum_squares(ocs.Diagonal(np.sqrt(mu) * np.ones(n, "f")) @ x),
+    comp = ocs.minimize([ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu)),
                          ocs.soc(ocs.Dense(np.vstack([np.zeros((1, n), "f"), A])) @ x + np.concatenate([[1.0], np.zeros(n)]).astype("f"))],
                         cost=cc).compile(max_blocks=8000, tol=1e-5, adaptive_omega=False)
     sol = comp.solve_instance({"c": c}); xo = np.asarray(sol.x)
@@ -144,7 +144,7 @@ def run_quantile(sz, seed):
     X = r.normal(size=(m, n)).astype("f"); tt = r.normal(size=n).astype("f")
     y = (X @ tt + 0.3 * r.standard_t(3, size=m)).astype("f")
     th = ocs.Variable(n); yp = ocs.Parameter("y")
-    comp = ocs.minimize([ocs.sum_squares(ocs.Diagonal(np.sqrt(mu) * np.ones(n, "f")) @ th),
+    comp = ocs.minimize([ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu)),
                          ocs.pinball(ocs.Dense(-X) @ th + yp, tau)]).compile(max_blocks=2000, tol=1e-6)
     sol = comp.solve_instance({"y": y}); f = lambda t: np.sum(np.maximum(tau * (y - X @ t), (tau - 1) * (y - X @ t))) + 0.5 * mu * np.sum(t * t)
     tv = cp.Variable(n); rr = y - X @ tv
@@ -160,7 +160,7 @@ def run_logistic(sz, seed):
     X = r.normal(size=(m, n)).astype("f"); tt = r.normal(size=n).astype("f")
     b = np.where(X @ tt + 0.5 * r.normal(size=m) > 0, 1.0, -1.0).astype("f")
     K = (-b[:, None] * X).astype("f"); th = ocs.Variable(n)
-    comp = ocs.minimize([ocs.sum_squares(ocs.Diagonal(np.sqrt(mu) * np.ones(n, "f")) @ th),
+    comp = ocs.minimize([ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu)),
                          ocs.logistic(ocs.Dense(K) @ th)]).compile(max_blocks=2500, tol=1e-6)
     sol = comp.solve_instance({}); g = lambda t: np.sum(np.log1p(np.exp(K @ t))) + 0.5 * mu * np.sum(t * t)
     tv = cp.Variable(n); cp.Problem(cp.Minimize(cp.sum(cp.logistic(K @ tv)) + 0.5 * mu * cp.sum_squares(tv))).solve(solver=cp.SCS)

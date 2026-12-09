@@ -39,7 +39,7 @@ def f_pwl(scale):
     mu = 1e-1 / scale                       # smaller mu inflates ||x||
     x = ocs.Variable(n); bp = ocs.Parameter("b")
     b = np.random.default_rng(0).normal(size=n).astype("f")
-    return solve([ocs.sum_squares(ocs.Diagonal(np.sqrt(mu) * np.ones(n, "f")) @ x),
+    return solve([ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu)),
                   ocs.pwl(ocs.Identity(n) @ x - bp, S, I)], {"b": jnp.asarray(b)})
 
 

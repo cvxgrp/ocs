@@ -43,7 +43,8 @@ from jax import lax
 from jax.experimental import pallas as pl
 from jax.experimental.pallas import triton as plgpu
 
-from .flow_stream import StreamedFlow, to_q, from_q
+from .flow_stream import StreamedFlow, to_q, from_q, power_norm_chunked
+from .equilibrate import STEP_NORM_ITERS
 
 
 class _RowView:
@@ -197,6 +198,13 @@ class FusedFlow(StreamedFlow):
         # the flow, undone by ``flow``.  Consecutive programs then share their tail row of the
         # dual (gather) and of K x (atomic adds), so those accesses hit the L2 cache.
         tail, head, caps = np.asarray(tail), np.asarray(head), np.asarray(caps)
+        # The norms come from the caller's own labels, before the relabelings below, so the
+        # power start (and with it the steps and the residual scale) is the one StreamedFlow
+        # uses on the same input.
+        if kw.get("nu") is None:
+            kw["nu"] = power_norm_chunked(n, tail, head)
+        if kw.get("step_norm") is None:
+            kw["step_norm"] = power_norm_chunked(n, tail, head, iters=STEP_NORM_ITERS)
         # node_order: positions of the nodes (n x 2).  Nodes are then numbered along a Morton
         # (Z-order) curve: another relabeling, undone by ``flow`` and ``unmap_dual``.  An arc's
         # head is a spatial neighbor of its tail in these networks, so with tail-sorted arcs the

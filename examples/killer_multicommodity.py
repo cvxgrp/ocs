@@ -54,7 +54,7 @@ Csum = ocs.CommoditySum(E, K)                              # x -> sum_k f_k (arc
 dp = ocs.Parameter("d")
 prob = ocs.minimize([
     ocs.nonneg(x),                                         # f >= 0                    (g)
-    ocs.sum_squares(ocs.Diagonal(np.sqrt(mu) * np.ones(E * K, "f")) @ x),  # small ridge
+    ocs.ir.Term(ocs.Identity(E * K), ocs.SumSquares().scaled(mu)),  # small ridge (a dual term through the identity)
     ocs.equality(Ncons @ x - dp),                          # N f_k = d_k
     ocs.pwl(Csum @ x, SLOPES, INTER),                      # PWL congestion on arc totals
 ])

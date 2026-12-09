@@ -10,6 +10,7 @@ import functools
 import jax
 import jax.numpy as jnp
 from jax import lax
+from . import _norm
 
 def reference_step(state,cost,p,q,mu,accelerated):
     x,u,v,xb,tau,sigma,k=state
@@ -61,15 +62,18 @@ def cached_step(state,cost,p,q,mu,accelerated,execution='xla'):
     theta=lax.rsqrt(1+2*mu*tau) if accelerated else jnp.float32(1)
     return xn,un,vn,rn,cn,rn+theta*(rn-r),cn+theta*(cn-c),tau*theta,sigma/theta,k+1
 
-def initial_state(m,n,mu,*,reference=False):
-    tau=jnp.float32(1)/jnp.float32(mu);sigma=jnp.float32(.99)*jnp.float32(mu)/jnp.float32(m+n)
+def initial_state(m,n,mu,*,reference=False,step_norm=None):
+    # tau sigma ||K||^2 = 0.99 with ||K|| the power estimate of the marginal operator's norm
+    # from its products (_norm.step_norm); a traced caller passes it in.
+    nu=_norm.step_norm(m,n) if step_norm is None else step_norm
+    tau=jnp.float32(1)/jnp.float32(mu);sigma=jnp.float32(.99)*jnp.float32(mu)/jnp.square(jnp.float32(nu))
     x=jnp.zeros((m,n),jnp.float32);u=jnp.zeros(m,jnp.float32);v=jnp.zeros(n,jnp.float32)
     if reference:return x,u,v,jnp.zeros((m,n),jnp.float32),tau,sigma,jnp.int32(0)
     return (x,u,v,jnp.zeros(m,jnp.float32),jnp.zeros(n,jnp.float32),
         jnp.zeros(m,jnp.float32),jnp.zeros(n,jnp.float32),tau,sigma,jnp.int32(0))
 
 @jax.jit
-def centered_initial_state(cost,p,q,mu):
+def centered_initial_state(cost,p,q,mu,step_norm=None):
     """Algebraic equality-constrained quadratic dual, before nonnegativity.
 
     One cost marginal action, no iteration/search/optimizer. The returned primal
@@ -79,7 +83,7 @@ def centered_initial_state(cost,p,q,mu):
     row=jnp.sum(cost,axis=1);col=jnp.sum(cost,axis=0)
     offset=(jnp.sum(row)+mu*jnp.sum(p))/(2*jnp.float32(m)*jnp.float32(n))
     up=(row+mu*p)/n-offset;vp=(col+mu*q)/m-offset
-    state=initial_state(m,n,mu)
+    state=initial_state(m,n,mu,step_norm=step_norm)
     return (state[0],-up,-vp,*state[3:])
 
 def make_segment(accelerated=True,execution='xla',donate=True):

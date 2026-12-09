@@ -161,12 +161,13 @@ def _init_block(cb, rowv, colp, i0, bidx):
     return rowv, colp, ok
 
 
-def _init_final(rowv, colp, p, q, mu):
+def _init_final(rowv, colp, p, q, mu, step_norm):
     m = rowv.shape[0]; n = colp.shape[1]
     row = rowv; col = jnp.sum(colp, axis=0)
     offset = (jnp.sum(row)+mu*jnp.sum(p))/(2*jnp.float32(m)*jnp.float32(n))
     up = (row+mu*p)/n-offset; vp = (col+mu*q)/m-offset
-    tau = jnp.float32(1)/jnp.float32(mu); sigma = jnp.float32(.99)*jnp.float32(mu)/jnp.float32(m+n)
+    # tau sigma ||K||^2 = 0.99, ||K|| the products-based estimate (_norm.step_norm)
+    tau = jnp.float32(1)/jnp.float32(mu); sigma = jnp.float32(.99)*jnp.float32(mu)/jnp.square(jnp.float32(step_norm))
     return (-up, -vp, jnp.zeros(m, f32), jnp.zeros(n, f32), jnp.zeros(m, f32), jnp.zeros(n, f32),
             tau, sigma, jnp.int32(0))
 
@@ -366,6 +367,8 @@ class StreamedQuadraticOT:
         t0 = time.perf_counter()
         self.n, self.cost_source, self.max_iterations = n, cost_source, max_iterations
         self.regularization = np.float32(reg)
+        from ._norm import step_norm
+        self._step_norm = step_norm(n, n)            # ||K|| from products, before any trace
         if block_rows:
             rows = block_rows
         else:  # balanced blocks of about block_bytes per array, rows a multiple of the 32-row tile
@@ -496,7 +499,8 @@ class StreamedQuadraticOT:
             pq = bool(self._validate_pq(self._p, self._q))
         if not (pq and bool(jnp.all(jnp.stack(ok)))):
             raise ValueError("inputs must be finite, nonnegative, with positive exactly equal marginal mass")
-        return self._init_final(rowv, colp, self._p, self._q, self.regularization)
+        return self._init_final(rowv, colp, self._p, self._q, self.regularization,
+                                np.float32(self._step_norm))
 
     # ---------------------------------------------------------------- one segment of updates
     def _segment(self, state, steps, first, x_host, screen=True):

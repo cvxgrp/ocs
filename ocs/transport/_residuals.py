@@ -18,7 +18,7 @@ transport recurrence, the NEGATIVE of the returned maximizing potentials.
 The residuals are those of ``ocs.solver.stopping.make_pair_residual_components``
 for these blocks, term for term:
 
-    y_g = -(K_1^T y_1 + c),  nu_1 = ||K_1||_2 = sqrt(2 n),  theta = FLOOR,
+    y_g = -(K_1^T y_1 + c),  nu_1 = ||K_1||_2 (power estimate),  theta = FLOOR,
     C = max(nu_1 ||y_1||, ||c||, ||y_g||),  Y_1 = max(||y_1||, theta C / nu_1),
     P_1 = max(||K_1 x||, ||b_1||),  t_1 = P_1 / Y_1,
     zbar_1 = 0,  ybar_1 = y_1 + s_1 / t_1          (s_1 = K_1 x + b_1),
@@ -30,8 +30,9 @@ for these blocks, term for term:
 
 with 0/0 = 0, the zero-scale conventions of ``_exact_pair``, and the zero-dual
 case of the indicator block (y_1 = 0 gives the pair (0, 0)).  They depend on
-the pair and the data alone.  K_1 K_1^T has the eigenvalue 2 n on (1, 1), and n
-or 0 elsewhere, so nu_1 is exact.  The zero pair of the general path does not
+the pair and the data alone.  nu_1 is the 20-step power estimate of ||K_1||_2
+from the operator's products (``_norm.residual_norm``), the block norm the
+general path's compile estimates; no closed form of its spectrum is used.  The zero pair of the general path does not
 apply, since g has no minimizer known to the evaluator and c is the cost.  The
 general path's separate domain guards are not part of e_p and e_d and are not
 applied here.
@@ -53,6 +54,7 @@ from jax import lax
 
 from ..prox.library import Equality
 from ..solver.stopping import FLOOR, _exact_pair, relative_ratio, stable_norm
+from ._norm import residual_norm
 
 #: Selectable acceptance tests of the transport interface.
 #: ``"relative_residuals"``: e_p <= tol and e_d <= tol (criterion e-stop-res).
@@ -100,8 +102,12 @@ def first_block(acc, xb, cb, yr, yc, alpha, i0):
     return rows_acc, cols_acc, sums
 
 
-def middle(acc, p, q, yr, yc, reg, alpha):
-    """The O(n) step between the passes: block 1's exact pair and the steps."""
+def middle(acc, p, q, yr, yc, reg, alpha, nu):
+    """The O(n) step between the passes: block 1's exact pair and the steps.
+
+    ``nu`` is the block norm ||K_1||_2 of the unscaled family, estimated from
+    products outside any trace (``_norm.residual_norm``) and passed in.
+    """
     rows_acc, cols_acc, sums = acc
     p = p.astype(f64); q = q.astype(f64); reg = jnp.asarray(reg, f64)
     kx = alpha * jnp.concatenate([rows_acc, cols_acc])
@@ -111,7 +117,7 @@ def middle(acc, p, q, yr, yc, reg, alpha):
     scale1 = jnp.maximum(stable_norm(kx), stable_norm(l))
     n = p.shape[0]
     x_norm = jnp.sqrt(sums[0]); cost_norm = jnp.sqrt(sums[1]); kty_norm = jnp.sqrt(sums[2])
-    nu1 = alpha * jnp.sqrt(jnp.asarray(p.shape[0] + q.shape[0], f64))
+    nu1 = alpha * jnp.asarray(nu, f64)
     y1_norm = stable_norm(y1)
     step_scale = jnp.maximum(jnp.maximum(nu1 * y1_norm, cost_norm), jnp.sqrt(sums[4]))
     dual1 = jnp.maximum(y1_norm, FLOOR * step_scale / nu1)
@@ -215,13 +221,13 @@ def _over_row_blocks(fn, carry, x, c, mb):
     return carry
 
 
-def dense_core(c, p, q, x, yr, yc, reg, alpha, tol, block_entries=BLOCK_ENTRIES):
+def dense_core(c, p, q, x, yr, yc, reg, alpha, nu, tol, block_entries=BLOCK_ENTRIES):
     """A resident plan in row blocks.  ``yr, yc`` are the OCS dual (minimization sign)."""
     yr = yr.astype(f64); yc = yc.astype(f64)
     mb = row_block(x.shape[0], x.shape[1], block_entries)
     acc = _over_row_blocks(lambda a, xb, cb, i0: first_block(a, xb, cb, yr, yc, alpha, i0),
                            init_first(p.shape[0]), x, c, mb)
-    mid = middle(acc, p, q, yr, yc, reg, alpha)
+    mid = middle(acc, p, q, yr, yc, reg, alpha, nu)
     sums = _over_row_blocks(
         lambda s, xb, cb, i0: second_block(s, xb, cb, yr, yc, mid["ybar_r"], mid["ybar_c"],
                                            mid["step_g"], mid["active_g"], mid["reg"], alpha, i0),
@@ -246,30 +252,36 @@ def relative_residuals(cost, p, q, plan, row_potential, column_potential, regula
     The potentials are the RETURNED maximizing ones; the OCS dual is their
     negative.  Scoped float64; the inputs are not modified.
     """
+    nu = residual_norm(np.shape(p)[-1], np.shape(q)[-1])
     with jax.enable_x64():
         out = jax.device_get(_dense(
             jnp.asarray(cost), jnp.asarray(p), jnp.asarray(q), jnp.asarray(plan),
             -jnp.asarray(row_potential, f64), -jnp.asarray(column_potential, f64),
-            np.float64(regularization), np.float64(marginal_scale), np.float64(tol)))
+            np.float64(regularization), np.float64(marginal_scale), np.float64(nu),
+            np.float64(tol)))
     return _host_report(out, tol)
 
 
 def device_report(c, p, q, x, yr, yc, reg, tol=TOLERANCE):
     """The resident check on device arrays; ``yr, yc`` in the OCS (iteration) sign."""
+    nu = residual_norm(np.shape(p)[-1], np.shape(q)[-1])
     with jax.enable_x64():
         out = jax.device_get(_dense(c, p, q, x, jnp.asarray(yr, f64), jnp.asarray(yc, f64),
-                                    np.float64(reg), np.float64(1.0), np.float64(tol)))
+                                    np.float64(reg), np.float64(1.0), np.float64(nu),
+                                    np.float64(tol)))
     return _host_report(out, tol)
 
 
-_batched = jax.jit(jax.vmap(dense_core, in_axes=(0, 0, 0, 0, 0, 0, None, None, None)))
+_batched = jax.jit(jax.vmap(dense_core, in_axes=(0, 0, 0, 0, 0, 0, None, None, None, None)))
 
 
 def batch_reports(c, p, q, x, yr, yc, reg, tol=TOLERANCE):
     """One report per lane of a vectorized batch, in lane order."""
+    nu = residual_norm(np.shape(p)[-1], np.shape(q)[-1])
     with jax.enable_x64():
         values = jax.device_get(_batched(c, p, q, x, jnp.asarray(yr, f64), jnp.asarray(yc, f64),
-                                         np.float64(reg), np.float64(1.0), np.float64(tol)))
+                                         np.float64(reg), np.float64(1.0), np.float64(nu),
+                                         np.float64(tol)))
     lanes = int(np.shape(values["residual_pass"])[0])
     return [_host_report({k: v[i] for k, v in values.items()}, tol) for i in range(lanes)]
 
@@ -300,7 +312,8 @@ class BlockedResiduals:
             state["acc"] = self._first(state["acc"], xb, cb, yr, yc, alpha, jnp.asarray(i0, jnp.int32))
             return state["acc"]
         sweep(first)
-        mid = self._middle(state["acc"], p, q, yr, yc, jnp.asarray(reg, f64), alpha)
+        nu = jnp.asarray(residual_norm(int(p.shape[0]), int(q.shape[0])), f64)
+        mid = self._middle(state["acc"], p, q, yr, yc, jnp.asarray(reg, f64), alpha, nu)
         state["sums"] = init_second()
 
         def second(i0, xb, cb):

@@ -2,7 +2,7 @@
 
 Implements SPEC.md of ``candidates/product_only_metric_20260930``, sha256
 ``29401a6ab8c30a8801a3d9f151d8d380a5399157757d2ae05ea934e822dbc489``, frozen
-before this file.
+before this file, with the moment estimated from probes (2026-12-08, below).
 
 WHAT THIS CHANGES, AND THE ONE THING IT DOES NOT
 ------------------------------------------------
@@ -16,26 +16,32 @@ and it consumes ``G`` as ``G[0, 0]`` together with the eigendecomposition of
 variables and touches no operator at all.  The archive obtains ``G`` by forming
 ``K.toarray()``, which its own code marks ``REFERENCE ONLY``.
 
-This module obtains the SAME ``G`` from products,
+This module ESTIMATES ``G`` from forward products with random sign probes,
 
-    G e_j = A ( T ( A^T e_j ) ),      j = 1, ..., k,
+    G_hat = (1/p) sum_q w_q w_q^T,      w_q = A (T^{1/2} z_q),  z_q in {+-1}^n,
 
-at a cost of ``k`` adjoint and ``k`` forward applications, and then runs the
-archive's selection rule UNCHANGED.  The objective, the box, the condition cap,
-the constant ``MU`` and the scalar-weight policy are the archive's, ported and
-not redesigned: a different energy minimizer would be a different construction
-and would say nothing about the one that won.
+an unbiased estimate (``E[w w^T] = A T A^T``) at a cost of ``p`` forward
+applications, and then runs the archive's selection rule UNCHANGED on that
+estimate.  This is the estimator of the 'full' class and of the stochastic
+matrix-free equilibration (Diamond and Boyd).  The operator is never applied to
+a unit vector, so no entry, row or column of ``K`` is formed, and the exact
+``G`` is never formed either.  (Until 2026-12-08 the module formed the exact
+``G`` column by column as ``A (T (A^T e_j))``, whose ``A^T e_j`` is a row of
+``A``.  Miria's ruling of that day: the opt-in paths are made operator pure by
+probe estimation.)  The objective, the box, the condition cap, the constant
+``MU`` and the scalar-weight policy are the archive's, ported and not
+redesigned.
 
 WHAT THIS IS, NAMED HONESTLY
 ----------------------------
-A deterministic product-only BLOCK-MOMENT constructor.  It is NOT Gram-free.  It
-holds a ``k`` by ``k`` matrix and runs one symmetric eigendecomposition on it, so
-it costs ``O(k^2)`` storage and ``O(k^3)`` work in the SPATIAL BLOCK SIZE, not in
-the problem dimension.  The metric representation it produces is already
-quadratic in ``k``, so this adds no new asymptotic storage class, but it is not a
-constructor for a million-dimensional cone and nothing here describes it as one.
-A cone above ``MAX_CONSTRUCT_K`` is REFUSED by name, with its cost, and never
-silently sketched.
+A stochastic product-only BLOCK-MOMENT constructor.  The estimate's relative
+error is of order ``sqrt(k / p)``, so the metric is built from an approximate
+moment, and the compiler re-measures the spectral bound from products with the
+metric in place.  It holds a ``k`` by ``k`` matrix and runs one symmetric
+eigendecomposition on it, so it costs ``O(k^2)`` storage and ``O(k^3)`` work in
+the SPATIAL BLOCK SIZE, not in the problem dimension.  It is not a constructor
+for a million-dimensional cone and nothing here describes it as one.  A cone
+above ``MAX_CONSTRUCT_K`` is REFUSED by name, with its cost.
 
 THE SELECTION RULE, PORTED
 --------------------------
@@ -50,12 +56,13 @@ With ``phi(x, g) = g e^x / 2 - r x / 2 + MU x^2 / 8``, convex in ``x``:
   spatial eigenvectors.
 
 Every constant is the archive's: ``LO = -4``, ``HI = 4``,
-``LCAP = log(100)``, ``MU = 1``.
+``LCAP = log(100)``, ``MU = 1``.  The probe count is this module's:
+``max(SKETCH_MIN_PROBES, SKETCH_PROBES_PER_DIM * k)``.
 
 FLOAT32 IS THE PRODUCTION TARGET
 --------------------------------
-The products, the accumulated moment, the eigendecomposition, the root solves and
-the resulting factors are float32.  This module does not ask float32 to reproduce
+The products, the accumulated moment estimate, the eigendecomposition, the root
+solves and the resulting factors are float32.  This module does not ask float32 to reproduce
 a float64 trajectory and does not compare eigenvectors.  What is compared, in the
 gate, is the metric's ACTION and the construction's objective value.
 
@@ -72,10 +79,10 @@ import numpy as np
 
 from .spatial_soc import SpatialFullSOCMetric
 
-__all__ = ["block_moment", "solve_cone_spatial", "construct_spatial_full",
-           "ConstructionRefused", "ProductCount",
+__all__ = ["block_moment", "default_probes", "solve_cone_spatial",
+           "construct_spatial_full", "ConstructionRefused", "ProductCount",
            "LO", "HI", "LCAP", "MU", "ROOT_STEPS", "LEVEL_STEPS",
-           "MAX_CONSTRUCT_K"]
+           "MAX_CONSTRUCT_K", "SKETCH_PROBES_PER_DIM", "SKETCH_MIN_PROBES"]
 
 #: The archive's log-eigenvalue box for H, its condition cap and its constant.
 LO, HI = -4.0, 4.0
@@ -87,9 +94,9 @@ ROOT_STEPS = 120
 LEVEL_STEPS = 200
 
 #: The temporary budget for the moment, in float32 ELEMENTS.  The microbatch is
-#: chosen so that the adjoint intermediate is at most this many elements, which
-#: bounds the construction's peak temporary at O(n q + k^2) and keeps it from
-#: materializing A^T.  Two million elements is eight megabytes in float32.
+#: chosen so that the batch of probes is at most this many elements, which
+#: bounds the construction's peak temporary at O(n q + k q + k^2) instead of
+#: O(n p).  Two million elements is eight megabytes in float32.
 MOMENT_TEMPORARY_ELEMENTS = 2 << 20
 
 #: The supported spatial block size.  Above this the moment's O(k^2) storage and
@@ -97,6 +104,12 @@ MOMENT_TEMPORARY_ELEMENTS = 2 << 20
 #: constructor REFUSES rather than substituting something cheaper without saying
 #: so.  Raising it is a measurement, not a default.
 MAX_CONSTRUCT_K = 1024
+
+#: Sign probes per spatial dimension for the moment estimate, and the floor.
+#: The estimate's relative error is of order sqrt(k / p), about 1/4 at the
+#: default.  A larger count is a declared, measured choice, not a default.
+SKETCH_PROBES_PER_DIM = 16
+SKETCH_MIN_PROBES = 64
 
 
 class ConstructionRefused(Exception):
@@ -112,7 +125,7 @@ class ProductCount:
     """
 
     __slots__ = ("forward", "adjoint", "metric", "vectorized", "probe",
-                 "microbatch", "peak_temporary")
+                 "microbatch", "peak_temporary", "sketch_probes")
 
     def __init__(self):
         self.forward = 0
@@ -122,6 +135,7 @@ class ProductCount:
         self.probe = 0
         self.microbatch = None
         self.peak_temporary = None
+        self.sketch_probes = None
 
     def record(self):
         return {"forward_applications": int(self.forward),
@@ -130,31 +144,48 @@ class ProductCount:
                 "total_operator_applications": int(self.forward + self.adjoint),
                 "vectorized": self.vectorized,
                 "failed_vectorization_probe": bool(self.probe),
-                "microbatch_columns": self.microbatch,
+                "microbatch_probes": self.microbatch,
+                "sketch_probes": self.sketch_probes,
                 "peak_temporary_elements": self.peak_temporary}
 
     def __repr__(self):                                  # pragma: no cover
         return f"ProductCount({self.record()})"
 
 
+def default_probes(k):
+    """The sketch's default probe count for a block of size ``k``."""
+    return int(max(SKETCH_MIN_PROBES, SKETCH_PROBES_PER_DIM * int(k)))
+
+
 def block_moment(matvec, rmatvec, k, n, tau, *, count=None, dtype=jnp.float32,
-                 batch=None):
-    """``G = A T A^T`` as a ``k`` by ``k`` matrix, from PRODUCTS ONLY.
+                 batch=None, probes=None, seed=0):
+    """A probe estimate of ``G = A T A^T``, ``k`` by ``k``, from FORWARD PRODUCTS.
 
     ``matvec`` maps ``R^n -> R^k`` and is the cone term's forward action.
-    ``rmatvec`` maps ``R^k -> R^n``.  ``tau`` is the fixed primal scaling, a
-    vector of length ``n`` or a scalar.
+    ``rmatvec`` (``R^k -> R^n``) is accepted for the common signature and is
+    never called.  ``tau`` is the fixed primal scaling, a vector of length ``n``
+    or a scalar.
 
-    Column ``j`` is ``A ( T ( A^T e_j ) )``, so the cost is ``k`` adjoint and
-    ``k`` forward applications.  Nothing here reads an entry of ``A`` and nothing
-    reconstructs it: the ``n`` by ``k`` adjoint images are consumed one column at
-    a time (or one modest batch at a time) and only the ``k`` by ``k`` result is
-    retained.
+    For a random sign vector ``z`` in ``R^n`` put ``w = A (T^{1/2} z)``.  Then
+    ``E[w w^T] = A T^{1/2} E[z z^T] T^{1/2} A^T = A T A^T``, so the pooled
+    sample matrix of the probe images
 
-    The moment is symmetrized EXPLICITLY at the end, because ``A T A^T`` is
-    symmetric in exact arithmetic and its float32 evaluation is not, and a
-    silent asymmetry would be inherited by the eigendecomposition.
+        G_hat = (1 / p) sum_q w_q w_q^T
+
+    is an unbiased estimate of ``G``.  This is the estimator the 'full' class of
+    ``ocs.solver.metric_construct`` uses, the stochastic matrix-free idea of
+    Diamond and Boyd.  The cost is ``p`` forward applications and no adjoint.
+    The operator is never applied to a unit vector, so no row, column or entry
+    of ``A`` is formed, and ``G`` itself is never formed either: only its
+    estimate.  The relative error of ``G_hat`` is of order ``sqrt(k / p)``.
+
+    Probe ``q`` is drawn from ``fold_in(PRNGKey(seed), q)``, so the estimate
+    does not depend on how the probes are batched.  The estimate is symmetric
+    by construction and is symmetrized EXPLICITLY at the end, because its
+    float32 accumulation need not be bitwise symmetric and a silent asymmetry
+    would be inherited by the eigendecomposition.
     """
+    del rmatvec                                   # forward products only
     k = int(k)
     if k > MAX_CONSTRUCT_K:
         raise ConstructionRefused(
@@ -162,62 +193,59 @@ def block_moment(matvec, rmatvec, k, n, tau, *, count=None, dtype=jnp.float32,
             f"supported {MAX_CONSTRUCT_K}. The block moment costs O(k^2) storage "
             f"and its eigendecomposition O(k^3), so this is refused rather than "
             f"replaced by a cheaper estimate without saying so.")
-    tau = jnp.asarray(tau, dtype)
-    eye = jnp.eye(k, dtype=dtype)
-    # MICROBATCH, and the default is NOT k.  Mapping all k columns at once makes
-    # the adjoint's intermediate an (n, k) array, and
-    #
-    #     [A^T e_1, ..., A^T e_k]  =  A^T,
-    #
-    # so a full map materializes the operator's transpose as a temporary.  That
-    # would still be oracle access, the entries were never read, but it would
-    # destroy the storage claim and the memory advantage of holding a k by k
-    # metric instead of a k by n operator.  So the batch is chosen to bound the
-    # temporary at O(n q + k^2) rather than O(n k + k^2).
+    p = default_probes(k) if probes is None else int(probes)
+    if p < 1:
+        raise ValueError("the moment sketch needs at least one probe")
+    root_tau = jnp.sqrt(jnp.asarray(tau, dtype))
+    key = jax.random.PRNGKey(int(seed))
+    # MICROBATCH.  A batch of q probes holds a (q, n) probe array and a (q, k)
+    # array of images, so the batch is chosen to bound the temporary at
+    # O(n q + k q + k^2) rather than O(n p).
     if batch is None:
-        batch = int(min(k, max(1, MOMENT_TEMPORARY_ELEMENTS // max(1, int(n)))))
+        batch = int(min(p, max(1, MOMENT_TEMPORARY_ELEMENTS // max(1, int(n)))))
     else:
         batch = max(1, int(batch))
 
-    # vmap over the columns, which is the SAME k adjoint and k forward
-    # applications: a vectorized map of matvec is matvec applied to each column,
-    # not a different operation and not an entry read.  Column by column in
-    # Python costs one dispatch each, which at k = 129 dominated the construction
-    # and would have made the constructor unable to pay for itself.
-    #
-    # A caller's matvec need not be traceable, though.  One that converts to
-    # numpy internally cannot be vmapped, and refusing such an operator would be
-    # refusing a legitimate one, so the loop is kept as a FALLBACK and the record
-    # says which path ran, because the two differ by an order of magnitude in
-    # cost and a timing that does not say which one it measured is not a timing.
-    def column(e):
-        return matvec(rmatvec(e) * tau)
+    def probe(q):
+        z = jax.random.rademacher(jax.random.fold_in(key, q), (int(n),), dtype=dtype)
+        return z * root_tau
 
-    columns, mapped = [], True
+    def image(q):
+        return jnp.reshape(jnp.asarray(matvec(probe(q)), dtype), (k,))
+
+    # vmap over the probes, which is the SAME p forward applications: a
+    # vectorized map of matvec is matvec applied to each probe, not a different
+    # operation.  A caller's matvec need not be traceable, though.  One that
+    # converts to numpy internally cannot be vmapped, and refusing such an
+    # operator would be refusing a legitimate one, so the loop is kept as a
+    # FALLBACK and the record says which path ran.
+    G = jnp.zeros((k, k), dtype)
+    mapped = True
     try:
-        for start in range(0, k, batch):
-            stop = min(k, start + batch)
-            columns.append(jax.vmap(column, in_axes=1, out_axes=1)(
-                eye[:, start:stop]))
+        for start in range(0, p, batch):
+            stop = min(p, start + batch)
+            W = jax.vmap(image)(jnp.arange(start, stop))          # (q, k)
+            G = G + jnp.matmul(W.T, W, precision=jax.lax.Precision.HIGHEST)
     except Exception:
-        # The attempt enters the callable before it fails, so the fallback costs
-        # AT MOST one extra application of each, and where it fails decides
-        # which: the column function applies the adjoint first, so a callable
-        # that cannot be traced is entered once on the adjoint and never on the
-        # forward. The flag records that an attempt was made and paid for.
-        columns, mapped = [], False
-        for j in range(k):
-            columns.append(jnp.reshape(column(eye[:, j]), (-1, 1)))
+        # The attempt enters the callable once before it fails, so the
+        # fallback costs AT MOST one extra forward application.  The flag
+        # records that the attempt was made and paid for.
+        G, mapped = jnp.zeros((k, k), dtype), False
+        for q in range(p):
+            w = image(q)
+            G = G + jnp.outer(w, w)
     if count is not None:
-        count.adjoint += k
-        count.metric += k
-        count.forward += k
+        count.adjoint += 0
+        count.metric += p
+        count.forward += p
+        count.sketch_probes = p
         count.vectorized = mapped
         count.probe = 0 if mapped else 1
         count.microbatch = batch if mapped else 1
-        # the adjoint intermediate plus the retained moment, in elements
-        count.peak_temporary = int(n) * (batch if mapped else 1) + k * k
-    G = jnp.concatenate(columns, axis=1) if len(columns) > 1 else columns[0]
+        # the probe batch, its images and the retained moment, in elements
+        q = batch if mapped else 1
+        count.peak_temporary = int(n) * q + k * q + k * k
+    G = G / jnp.asarray(p, dtype)
     return 0.5 * (G + G.T)
 
 
@@ -310,11 +338,14 @@ def solve_cone_spatial(G, r):
 
 def construct_spatial_full(matvec, rmatvec, k, n, tau, r, *, layout=None,
                            dtype=jnp.float32, batch=None, count=None,
-                           payoff_comparator=None, payoff_threshold=None):
+                           payoff_comparator=None, payoff_threshold=None,
+                           probes=None, seed=0):
     """``(a, b, Q)`` for one second-order cone, from products alone.
 
     ``r`` is the archive's shape scalar ``sqrt(n / m)``, which is read from the
-    problem's DIMENSIONS and not from the operator.
+    problem's DIMENSIONS and not from the operator.  The moment is the probe
+    estimate of :func:`block_moment` (``probes`` sign probes, default
+    :func:`default_probes`, drawn from ``seed``).
 
     Returns ``(metric, record)``.  ``record`` carries the product counts, the
     construction energy, the floor's activity and the resulting condition number,
@@ -323,7 +354,7 @@ def construct_spatial_full(matvec, rmatvec, k, n, tau, r, *, layout=None,
     """
     count = ProductCount() if count is None else count
     G = block_moment(matvec, rmatvec, k, n, tau, count=count, dtype=dtype,
-                     batch=batch)
+                     batch=batch, probes=probes, seed=seed)
     if not bool(jnp.all(jnp.isfinite(G))):
         raise ConstructionRefused(
             "spatial-full construction: the block moment is not finite, so the "
@@ -345,11 +376,15 @@ def construct_spatial_full(matvec, rmatvec, k, n, tau, r, *, layout=None,
         "conditional": ("T was held FIXED while the moment was taken, so this is "
                         "a conditional ROW-metric construction and not a solution "
                         "of the joint row and column problem"),
+        "moment": (f"probe estimate (1/p) sum w w^T, w = A T^(1/2) z, from p = "
+                   f"{count.sketch_probes} sign probes (seed {int(seed)}), forward "
+                   "products only; relative error of order sqrt(k/p)"),
+        "sketch_probes": count.sketch_probes,
         "dtype": str(jnp.asarray(G).dtype),
     }
     if payoff_comparator is not None:
         # What the constructed metric adds over the block's native class, read off the
-        # exact block moment G already formed here (ocs.solver.metric_payoff).
+        # probe estimate of the block moment formed here (ocs.solver.metric_payoff).
         from ..solver import metric_payoff as _payoff
         # dense() stacks one matrix per cone; this construction builds one shared shape.
         shape = np.asarray(metric.dense(), np.float64)

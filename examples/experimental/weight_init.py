@@ -426,7 +426,7 @@ def get_family(name):
         x = ocs.Variable(n); rhs = ocs.Parameter("rhs")
         prob = ocs.minimize([
             ocs.nonneg(x),
-            ocs.sum_squares(ocs.Diagonal(sqrt_mu * np.ones(n, np.float32)) @ x),
+            ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(float(sqrt_mu) ** 2)),
             ocs.equality(ocs.MultiCommodityFlow(N, K) @ x - rhs),
             ocs.pwl(ocs.CommoditySum(E, K) @ x, slopes, ints)])
         return prob, {"rhs": jnp.asarray(dd.reshape(-1))}, {}, f"{name} n={n}"

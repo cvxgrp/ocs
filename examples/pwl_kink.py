@@ -23,7 +23,7 @@ rng = np.random.default_rng(0)
 b = rng.normal(size=n).astype("f")
 x = ocs.Variable(n); bp = ocs.Parameter("b")
 comp = ocs.minimize([
-    ocs.sum_squares(ocs.Diagonal(np.sqrt(MU) * np.ones(n, "f")) @ x),
+    ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(MU)),
     ocs.pwl(ocs.Identity(n) @ x - bp, SLOPES, INTER),
 ]).compile(block=100, max_blocks=400, tol=1e-8, equilibrate="sgd")
 s = comp.solve_instance({"b": jnp.asarray(b)}); jax.block_until_ready(s.x)

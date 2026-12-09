@@ -9,6 +9,11 @@ one GPU kernel.  On a small network these tests check them against the library: 
 estimate, the residual pair at the same point, and the number of iterations of a solve, with the
 weight updated throughout and with the weight held after a few blocks (the library's
 ``adaptive_blocks``, the variants' ``omega_freeze``).
+
+Since 2026-12-08 the variants take their steps from the power estimate of ||K||_2 from products
+(``STEP_NORM_ITERS`` steps), not from the degree bound sqrt(2 d_max).  The library is given the
+same number through its scalar path's declared norm (``operator_norm="bound"``), only so that the
+two run the same steps; the variants themselves read nothing but products.
 """
 import numpy as np
 import pytest
@@ -17,7 +22,7 @@ import jax
 import jax.numpy as jnp
 
 import ocs
-from ocs.solver.equilibrate import _power_norm
+from ocs.solver.equilibrate import _power_norm, STEP_NORM_ITERS
 from ocs.solver.flow_stream import StreamedFlow, power_norm_chunked, to_q
 
 TOL = 1e-2
@@ -76,8 +81,8 @@ def _library(net, **kw):
     n, m = net["n"], net["m"]
     x = ocs.Variable(m * n, name="G")
     T = Traffic(n, m, net["tail"], net["head"])
-    degree = np.bincount(net["tail"], minlength=n) + np.bincount(net["head"], minlength=n)
-    T.norm_bound = float(np.sqrt(2.0 * degree.max()))
+    # the variants' step norm, handed to the library only so both take the same steps
+    T.norm_bound = power_norm_chunked(n, net["tail"], net["head"], iters=STEP_NORM_ITERS)
     prob = ocs.minimize([ocs.capped_simplex(x, net["caps"], n), ocs.log_utility(T @ x, net["w"])])
     cfg = dict(adaptive_omega=True, equilibrate="scalar", operator_norm="bound", dual_routes=[],
                tol=TOL, max_blocks=2000, accuracy="relative_residuals")
@@ -96,6 +101,24 @@ def test_operator_norm_matches_the_library_estimate(net):
     tree = float(_power_norm(T.matvec, T.rmatvec, net["m"] * net["n"]))
     chunked = power_norm_chunked(net["n"], net["tail"], net["head"], block_bytes=16 * net["n"] * 4)
     assert abs(chunked - tree) <= 1e-4 * tree
+    # the step norm: the same power steps, continued, from the same start
+    tree_s = float(_power_norm(T.matvec, T.rmatvec, net["m"] * net["n"], iters=STEP_NORM_ITERS))
+    sf = _streamed(net)
+    assert abs(sf.step_norm - tree_s) <= 1e-4 * tree_s
+    assert sf.tau == sf.sigma == np.float32(0.99 / sf.step_norm)
+
+
+def test_the_steps_come_from_products_and_satisfy_the_step_condition(net):
+    """tau sigma ||K||^2 < 1 against ||K|| from a dense SVD (reference side only), and the
+    steps do not depend on how the arcs are blocked."""
+    T, _, _ = _library(net)
+    N = net["m"] * net["n"]
+    K = np.stack([np.asarray(T.matvec(jnp.asarray(e, jnp.float32))) for e in np.eye(N, dtype=np.float32)], 1)
+    top = float(np.linalg.norm(K.astype(np.float64), 2))
+    a, b = _streamed(net), _streamed(net, block_bytes=4 * net["n"] * 4)
+    assert a.step_norm == b.step_norm and a.tau == b.tau
+    assert a.step_norm <= top * (1 + 1e-6) and a.step_norm >= 0.995 * top, (a.step_norm, top)
+    assert float(a.tau) * float(a.sigma) * top ** 2 < 1.0
 
 
 def test_residual_pair_matches_the_library_certificate(net):

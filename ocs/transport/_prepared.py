@@ -108,8 +108,7 @@ class PreparedQuadraticOT:
             raise ValueError("invalid regularization") from exc
         if not np.isfinite(reg) or not float(np.finfo(np.float32).tiny) <= reg <= float(np.finfo(np.float32).max):
             raise ValueError("regularization must be positive and normal in float32")
-        if not all(float(np.finfo(np.float32).tiny) <= x <= float(np.finfo(np.float32).max)
-                   for x in (1/reg, .99*reg/(2*n))):
+        if not float(np.finfo(np.float32).tiny) <= 1/reg <= float(np.finfo(np.float32).max):
             raise ValueError("regularization produces unrepresentable initial steps")
         import jax
         import jax.numpy as jnp
@@ -130,6 +129,11 @@ class PreparedQuadraticOT:
         self._assess, self._screen = assess, screening
         self._residual_report = device_report
         self._n, self._regularization = n, np.float32(reg)
+        from ._norm import step_norm
+        self._step_norm = step_norm(n, n)            # ||K|| from products, before any trace
+        if not (float(np.finfo(np.float32).tiny) <= .99*reg/self._step_norm**2
+                <= float(np.finfo(np.float32).max)):
+            raise ValueError("regularization produces unrepresentable initial steps")
         self._batch_size = batch_size
         self._max_iterations, self._return_capacity = max_iterations, return_capacity
         self._closed, self._used = False, 0
@@ -152,7 +156,7 @@ class PreparedQuadraticOT:
         self._dp, self._dq = cp.asarray(self._hp), cp.asarray(self._hq)
         cp.cuda.get_current_stream().synchronize()
         self._segment = make_segment(True, "pallas", True)
-        self._reset = jax.jit(lambda old,c,p,q,mu: centered_initial_state(c,p,q,mu),
+        self._reset = jax.jit(lambda old,c,p,q,mu,nu: centered_initial_state(c,p,q,mu,step_norm=nu),
                               donate_argnums=(0,), keep_unused=True)
         @jax.jit
         def validate(c,p,q):
@@ -165,7 +169,7 @@ class PreparedQuadraticOT:
         c,p,q = (jax.dlpack.from_dlpack(z, copy=False) for z in (self._dc,self._dp,self._dq))
         with jax.enable_x64():
             assert bool(validate(c,p,q))
-        self._state = centered_initial_state(c,p,q,self.regularization)
+        self._state = centered_initial_state(c,p,q,self.regularization,step_norm=self._step_norm)
         self._state = self._segment(self._state,c,p,q,self.regularization,jnp.int32(100))
         jax.block_until_ready(self._state)
         jax.block_until_ready(screening(self._state,c,p,q,self.regularization))
@@ -173,7 +177,7 @@ class PreparedQuadraticOT:
             device_report(c,p,q,self._state[0],self._state[1],self._state[2],self.regularization)
         else:
             assess(c,p,q,self._state[0],-self._state[1],-self._state[2],self.regularization)
-        self._state = self._reset(self._state,c,p,q,self.regularization)
+        self._state = self._reset(self._state,c,p,q,self.regularization,np.float32(self._step_norm))
         jax.block_until_ready(self._state)
 
     @property
@@ -242,7 +246,7 @@ class PreparedQuadraticOT:
                     raise ValueError("inputs must be finite, nonnegative, with positive exactly equal marginal mass")
             record["input_validation_s"]=time.perf_counter()-t
             t=time.perf_counter()
-            self._state=self._reset(self._state,cd,pd,qd,self.regularization)
+            self._state=self._reset(self._state,cd,pd,qd,self.regularization,np.float32(self._step_norm))
             jax.block_until_ready(self._state)
             record["fresh_initialize_s"]=time.perf_counter()-t
             target=0; gate={}

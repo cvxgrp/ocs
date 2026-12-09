@@ -7,6 +7,15 @@ Each check (after the 3100-update PDHG parent, then at 10, 30, 70, ... ADMM
 updates) applies StreamingImaging's selected criterion to the candidate
 (x, w = beta v): the relative residuals by default, the certified gap with
 accuracy="objective_gap".
+
+STRUCTURE-USING (Miria, 2026-12-08).  This hybrid and every class derived from
+it use the imaging operators' known Fourier structure, not only their products:
+the ADMM x-update applies F^T F through the sampling symbol in the rfft basis,
+preconditions conjugate gradients with the analytic inverse of the periodic
+Laplacian-plus-mask symbol, and adds the rank-one term z.mean() for the
+constant null direction of the no-DC model.  The PDHG parent, its steps and the
+stopping test are products only (StreamingImaging).  The operator-only
+contract of the paper does not cover these classes.
 """
 import math
 import time
@@ -19,6 +28,9 @@ from .imaging_streamed import StreamingImaging,ImagingReturn
 
 
 class HybridImaging(StreamingImaging):
+    #: Not covered by the operator-only contract (module docstring).
+    structure_using = True
+
     def __init__(self,shape,idx,b,*,lam=.02,slab_bytes=256<<20,accuracy=None,tol=1e-3):
         # accuracy/tol: StreamingImaging's acceptance option (relative residuals by default).
         super().__init__(shape,idx,b,lam=lam,slab_bytes=slab_bytes,primal_weight=.25,

@@ -18,6 +18,12 @@ constant null direction of a no-DC problem, is kept unchanged; it does not touch
 The CG iteration cap is a constructor argument (the tight version's 256 is too small without
 the analytic preconditioner); the nominal tolerance 1e-6 and the actual-residual refusal 1e-4
 are unchanged.
+
+STRUCTURE-USING despite its name (Miria, 2026-12-08).  The rank-one term z.mean() in the
+x-update fixes the constant null direction that is known from the no-DC structure of F and D,
+not found from products, and the class inherits the tight hybrid's structure-using paths
+(imaging_hybrid_tight).  The normal operator itself is applied by products.  The operator-only
+contract of the paper does not cover this class.
 """
 import numpy as np
 import jax
@@ -28,6 +34,11 @@ from .imaging_hybrid_tight import HybridImaging
 
 
 class OperatorOnlyHybrid(HybridImaging):
+    """PDHG followed by ADMM for the no-DC imaging model; structure-using (module docstring)."""
+
+    #: Not covered by the operator-only contract (the rank-one null-direction term).
+    structure_using = True
+
     def __init__(self, shape, idx, b, *, lam=.02, slab_bytes=256 << 20, preconditioner='none',
                  cg_limit=4096, probes=32, accuracy=None, tol=1e-3):
         if preconditioner not in ('none', 'jacobi'):

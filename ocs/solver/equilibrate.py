@@ -36,6 +36,37 @@ def _power_norm(mv, rmv, n, *, iters=20, seed=0):
     return jnp.sqrt(s)
 
 
+#: Power steps behind the step sizes of the variants (StreamingImaging, StreamedFlow,
+#: FlowKernel, the transport interface).  A power estimate is a lower bound on
+#: ||K||_2.  Measured 2026-12-08 (candidates/ocs_site_20261208/purify_20261208): 20 steps
+#: fall 2.8-3.0% short on the imaging operator [F; D] and up to 0.9% on the flow traffic
+#: operator, which at safety 0.99 would break tau sigma ||K||^2 < 1; 100 steps fall at
+#: most 0.4% short, so the steps keep tau sigma ||K||^2 <= 0.99^2 / 0.996^2 < 0.99.
+STEP_NORM_ITERS = 100
+
+
+def power_norm_trace(gram, v0, checkpoints):
+    """Power steps on a Gram map applied in passes, recording the estimate at checkpoints.
+
+    For operators applied slab by slab or block by block, which cannot run inside one
+    ``fori_loop``. ``gram(v)`` returns ``K^T K v`` (or ``K K^T v``); ``v0`` is the start and
+    is normalized here. Returns ``{k: estimate after k steps}``, the value
+    ``_power_norm`` returns after ``k`` steps from the same start.
+    """
+    marks = sorted({int(k) for k in checkpoints})
+    if not marks or marks[0] < 1:
+        raise ValueError("checkpoints must be positive step counts")
+    v = v0 / (jnp.linalg.norm(v0) + 1e-30)
+    out = {}
+    for t in range(1, marks[-1] + 1):
+        w = gram(v)
+        s = jnp.linalg.norm(w) + 1e-30
+        v = w / s
+        if t in marks:
+            out[t] = float(jnp.sqrt(s))
+    return out
+
+
 def operator_norm(matvec, rmatvec, n, *, iters=20, seed=0):
     return _power_norm(matvec, rmatvec, n, iters=iters, seed=seed)
 

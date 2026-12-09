@@ -25,7 +25,8 @@ minimize    f_1(K_1 x + b_1) + ... + f_B(K_B x + b_B)
 ```
 
 with variable `x in R^n`. Each `K_i` is a linear operator, which OCS reaches
-only through the products `K_i x` and `K_i^T y`, so its matrix is never formed.
+only through the products `K_i x` and `K_i^T y` on its default path, so its
+matrix is never formed. The few options that read more are listed in the guide.
 Each `f_i` is a closed convex function from a library of proximal blocks, and
 each `b_i` is a data vector. It uses the primal-dual hybrid gradient method
 (PDHG) with a matrix-free equilibration.
@@ -38,7 +39,7 @@ functions.
 ## Features
 
 - Operators given as functions (`matvec` and `rmatvec`, or JAX-linear)
-- No operator array is read on the default path (opt-in exceptions are in
+- On the default path no operator array, class or declared fact is read (opt-in exceptions are in
   [docs/guide.md](docs/guide.md#accuracy))
 - Compile a family once, then solve many instances, alone or as a GPU batch
 - Matrix-free equilibration, with richer per-term metrics on request

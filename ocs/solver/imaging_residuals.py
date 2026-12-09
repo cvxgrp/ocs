@@ -16,9 +16,10 @@ in the block form of the general path:
 * the primal block g = I(x >= 0) (an indicator, with K = I and b = 0).
 
 The residuals are those of ``ocs.solver.stopping.make_pair_residual_components``
-for these blocks, with nu_1 = ||F||_2 = 1 and nu_2 = ||D||_2 =
-sqrt(sum_d (2 + 2 cos(pi / L_d))), the exact norm of Neumann differences, and
-theta = FLOOR:
+for these blocks, with nu_1 and nu_2 the 20-step power estimates of ||F||_2 and
+||D||_2 from the operators' products (the block norms compile estimates with
+``equilibrate._power_norm``), supplied by the family, and theta = FLOOR.  No
+closed form of either norm is used (Miria, 2026-12-08):
 
     s_2 = D x, P_2 = ||D x||,  y_g = -(F^T y_1 + D^T w),
     C = max(nu_1 ||y_1||, nu_2 ||w||, ||y_g||),
@@ -86,8 +87,11 @@ def _graph_error(distance, scale, dual_scale, step):
 class ImagingResiduals:
     """e_p and e_d of the imaging family at a supplied (x, w)."""
 
-    def __init__(self, shape, T, engine, b, lam):
+    def __init__(self, shape, T, engine, b, lam, *, nu_data, nu_tv):
         self.shape = tuple(int(s) for s in shape)
+        self.nu_data, self.nu_tv = float(nu_data), float(nu_tv)
+        if not all(math.isfinite(v) and v > 0 for v in (self.nu_data, self.nu_tv)):
+            raise ValueError("the block norms must be finite and positive")
         D, H, W = self.shape
         self.T = int(T)
         if D % self.T:
@@ -219,7 +223,7 @@ class ImagingResiduals:
                 sums1 = sums1 + out
                 xmin = min(xmin, float(smin))
             dx2, w2, dtw2, yg2, x2, tv, nonfinite, neg2 = (float(v) for v in np.asarray(sums1))
-            nu1, nu2 = a1, a2 * math.sqrt(sum(2.0 + 2.0 * math.cos(math.pi / L) for L in self.shape))
+            nu1, nu2 = a1 * self.nu_data, a2 * self.nu_tv
             step_scale = max(nu1 * y1_norm, nu2 * math.sqrt(w2), math.sqrt(yg2))   # C, ||c|| = 0
             scale2, dual2 = math.sqrt(dx2), max(math.sqrt(w2), FLOOR * step_scale / nu2)
             act2 = scale2 > 0 and dual2 > 0

@@ -9,6 +9,10 @@ their adjoints, with no preconditioner, in place of the Fourier-diagonal action 
 periodic-symbol preconditioner. D^T D is applied one gradient component at a time (the same map as
 D^T(D z), without a 3N temporary). The nominal tolerance 1e-6 and the actual-residual refusal 1e-4 are
 unchanged; the iteration cap per solve is a constructor argument.
+
+STRUCTURE-USING (Miria, 2026-12-08): the rank-one mean term and the inherited hybrid paths use the
+operators' known no-DC and Fourier structure (imaging_hybrid_tight).  The operator-only contract of
+the paper does not cover this class.
 """
 import jax
 import jax.numpy as jnp

@@ -200,9 +200,9 @@ def test_diagonal_quadratic_public_route():
     fam=ocs.minimize([ocs.sum_squares(ocs.Diagonal(jnp.array([.1,.2]))@x),
                       ocs.pinball(ocs.Dense(jnp.eye(2))@x, .75)])
     comp=fam.compile(max_blocks=1)
-    assert comp.meta['folded_diagonal_quadratic']
-    assert comp.m==2
-    report=comp.objective_bound(jnp.zeros(2),jnp.zeros(2),{},recover=False)
+    assert not comp.meta['folded_diagonal_quadratic']    # the diagonal ridge is a dual term
+    assert comp.m==4
+    report=comp.objective_bound(jnp.zeros(2),jnp.zeros(comp.m),{},recover=False)
     assert report['objective_lower_bound_available']
 
 def test_rof_original_objective_and_dual_identity():
