@@ -19,7 +19,7 @@ We will post a long paper describing the method.
 
 OCS can also be called from `CVXPY <https://www.cvxpy.org/>`_: after
 ``import ocs.cvxpy_mf``, ``problem.solve(method="OCS")`` solves a CVXPY
-problem with OCS (see :ref:`examples/index:CVXPY`).
+problem with OCS.
 The code is available on `GitHub <https://github.com/cvxgrp/ocs>`_.
 It solves problems of the form
 
