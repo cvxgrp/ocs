@@ -51,7 +51,7 @@ def setup(app):
 
 
 html_title = "OCS"
-html_logo = "_static/ocs_wordmark.svg"
+html_logo = "_static/ocs_logo.svg"
 html_favicon = "_static/favicon.ico"
 html_theme_options = {
     "logo_only": True,
