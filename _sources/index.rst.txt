@@ -86,11 +86,6 @@ Features
 * **Matrix-free equilibration**: the stochastic matrix-free method of Diamond
   and Boyd, from operator products alone, with richer per-term metrics on
   request, see :ref:`guide:Scaling`.
-* **Two stopping tests**: the relative residuals of an exact subgradient pair
-  by default, and a certified objective gap as an option.
-* **Variants**: plain PDHG by default, PDHG with Halpern steps and restarts,
-  PDHG followed by ADMM, and a streaming executor for the largest imaging
-  problems, see :ref:`guide:Algorithm and variants`.
 * **Proximal blocks**: linear equalities and inequalities, boxes,
   second-order, semidefinite, exponential, and power cones, the l1, l2, and
   group l2 norms, least squares, the pinball and logistic losses, and

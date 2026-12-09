@@ -369,22 +369,7 @@ example because no dual feasible point was found. The default tolerance is
 </section>
 <section id="scaling">
 <h2>Scaling<a class="headerlink" href="#scaling" title="Link to this heading"></a></h2>
-<p>By default, OCS equilibrates with the stochastic matrix-free method of Diamond
-and Boyd, from operator products alone. It uses a diagonal metric where a
-block supports one, and a scalar metric otherwise. A richer metric is chosen
-per term,</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">compiled</span> <span class="o">=</span> <span class="n">family</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">equilibrate</span><span class="o">=</span><span class="s2">"construct"</span><span class="p">,</span> <span class="n">metric_classes</span><span class="o">=</span><span class="p">{</span><span class="mi">0</span><span class="p">:</span> <span class="s2">"full"</span><span class="p">})</span>
-</pre></div>
-</div>
-<p>with classes <code class="docutils literal notranslate"><span class="pre">scalar</span></code>, <code class="docutils literal notranslate"><span class="pre">diagonal</span></code>, <code class="docutils literal notranslate"><span class="pre">full</span></code>, <code class="docutils literal notranslate"><span class="pre">spatial_full</span></code> (one second-order
-cone term), and <code class="docutils literal notranslate"><span class="pre">automorphism</span></code> (second-order and semidefinite cones). The key
-is the index of a dual term, counting the terms in order and skipping the term
-applied to <code class="docutils literal notranslate"><span class="pre">x</span></code> itself. A full metric shared by the groups of a term pays when
-the ill conditioning lies inside the groups, in the same rotation for every
-group, the gain in conditioning exceeds the extra cost of an iteration, and the
-operator is reused. It also pays on second-order cones of dimension 64 and
-above. It is slower on a single solve, because the construction is part of
-the first use.</p>
+<p>Under development.</p>
 </section>
 <section id="interfaces">
 <h2>Interfaces<a class="headerlink" href="#interfaces" title="Link to this heading"></a></h2>
