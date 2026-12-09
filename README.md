@@ -111,8 +111,26 @@ pip install ./ocs
 cd ocs && python -m pytest tests
 ```
 
-`python -m ocs.doctor` prints the versions, the device JAX found, and the
-result of a small solve on it, with a one-line verdict.
+### OCS doctor
+
+```bash
+python -m ocs.doctor
+```
+
+The doctor checks an installation. It prints the OCS, Python, JAX, and jaxlib
+versions, the device JAX will use (the GPU model and its memory, or CPU only),
+the NVIDIA driver, the `OCS_DEVICE` setting, and the compile cache directory.
+It then solves a three-variable nonnegative least-squares problem on that
+device and ends with a one-line verdict, such as
+`GPU found, smoke solve passed`. It exits with status 0 when the solve
+passes and 1 otherwise, and `ocs.doctor()` returns the same report as a
+dictionary. It changes nothing about how OCS solves. Run it
+
+- right after installing, to confirm that OCS sees the GPU rather than
+  running on the CPU,
+- after changing JAX, CUDA, or the NVIDIA driver,
+- when a solve fails or is much slower than expected, and
+- before reporting a bug, with its report pasted into the issue.
 
 ### Environment Variables
 
