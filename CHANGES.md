@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.10 (2026-12-09)
 
 - 2026-12-08: `problem.solve(method="OCS")` solves a CVXPY problem with OCS on stock CVXPY. Importing
   `ocs.cvxpy_mf` registers the method through CVXPY's public `Problem.register_solve`, so no CVXPY file is

@@ -10,7 +10,7 @@
 
 OCS (`operator-native convex solver`) is a numerical optimization package for
 solving large-scale convex problems on GPUs, in which each linear operator is
-given only as a function. The current version is `0.3.9`.
+given only as a function. The current version is `0.3.10`.
 
 The full documentation is available [here](https://www.cvxgrp.org/ocs/).
 

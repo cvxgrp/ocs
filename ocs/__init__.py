@@ -29,7 +29,7 @@ from .model import (
     OBJECTIVE_BOUND_STATUS, OBJECTIVE_BOUND_EPISTEMIC_LIMIT,
 )
 
-__version__ = "0.3.9"
+__version__ = "0.3.10"
 
 __all__ = [
     # operators
