@@ -126,23 +126,39 @@ every other term is a dual term, and the scaling is the stochastic
 matrix-free equilibration, from products. The scaling options
 `equilibrate="ras"` and `metric_classes={i: "spatial_full"}` estimate what
 they need from random sign probes through the same products, and the
-variants take their steps from power estimates of the operator norm. The
-certified gap is the opt-in exception. It is evaluated under
-`accuracy="objective_gap"`, by `certificate()`, `objective_bound()`,
-`validate()` and `report_text()`, by a solve given an anchor that moves the
-point, and at every check of `variant="pdhg_admm"`. For an operator stored as
-explicit arrays (`Dense`, `Diagonal`, `Weighted` over `BinPack`, `FFTMask`)
-its rounding guards and dual routes read those arrays in float64. For the
-transport marginal operator, which stores no arrays, and for the no-DC
-imaging family they use the operator's known structure, including a
-Fourier-symbol preconditioner. An opaque operator is never inspected.
-Other options that read more than products: `refine="auto"` squares the
-entries of `Dense` and `Diagonal` operators and builds the support graph of a
-transport marginal operator, `operator_norm="bound"` reads a declared norm
-bound, `equilibrate="construct"` takes one scalar step when every operator
-declares itself well conditioned, and
-`iteration_kernel=ocs.experimental.flow_step` reads the diagonal and the
-sparse arrays of the flow incidence. The hybrid imaging variants
+variants take their steps from power estimates of the operator norm.
+`refine="auto"` and `equilibrate="construct"` use products only as well. The
+refinement estimates its Jacobi preconditioner from random sign probes and
+projects its Newton right side through a least-squares solve on products,
+and the constructed metric is built from products on every family, also
+when every operator declares itself well conditioned. The specialized
+transport solver computes its starting potentials by conjugate gradients
+through the marginal operator's products.
+
+The certified gap is evaluated under `accuracy="objective_gap"`, by
+`certificate()`, `objective_bound()`, `validate()` and `report_text()`, by a
+solve given an anchor that moves the point, and at every check of
+`variant="pdhg_admm"`. Its rounding guard uses products only. When the
+primal term is `NonNeg` or `L1`, the coupling of every dual witness is
+decided in float32 and again on each operator's own adjoint, applied in
+float64 to the same witness, whatever the operator's class. An operator
+whose adjoint does not return float64 contributes its float32 product. Of
+the dual routes, `"shift"` and `"ridge"` use products only (the ridge is a
+`SumSquares` term through `ocs.Identity`, and its scale is read from the
+block). Two parts of the certified gap use an operator's structure: the
+`"packing"` route reads the resource matrix and the dimensions of `BinPack`,
+and the no-DC imaging family's equality-projected witness uses the
+operators' known structure, including a Fourier-symbol preconditioner.
+
+Other options that read more than products: `operator_norm="bound"` takes
+its steps from a norm bound each operator declares about itself, and
+`iteration_kernel=ocs.experimental.flow_step` applies the flow incidence
+through its sparse nonzeros (a sparse product, the incidence is never
+formed) and takes its ridge only as the identity term
+`ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu))`. The transport
+interface's `accuracy="marginal_bracket"` rounds the plan onto the
+transport polytope with row and column scalings, which uses the marginal
+operator's known structure. The hybrid imaging variants
 (`ocs.variants.ProductCGHybrid`) use the imaging operators' Fourier
 structure. The validation harness `ocs.cvxpy_harness` forms the matrix. The
 options differ otherwise only in

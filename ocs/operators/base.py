@@ -20,9 +20,8 @@ class LinearOperator:
         conditioned" hint: stacking well_conditioned blocks is only safe when
         each is at a COMMON unit scale, so a rescaled transform (e.g.
         Weighted(F, 100)) must leave this False even though it is well
-        conditioned on its own.  When every stacked block certifies this, the
-        stacked operator's row/column norms are already balanced and
-        compile-time equilibration probing is skipped.
+        conditioned on its own.  No path of the solver acts on it: the
+        scaling always comes from forward and adjoint products (2026-12-09).
     """
     well_conditioned = False
 

@@ -3716,8 +3716,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     # ---- matrix-free equilibration (once) -------------------------------
     # The default equilibrate="sgd" runs SMFE on every family: the scaling comes
     # from products alone, never from a fact an operator declares about itself.
-    # The declared flag is read only by the opt-in equilibrate="construct" path.
-    well_conditioned_ops = all(getattr(op, "well_conditioned", False) for op in ops)
+    # No path acts on a declared well_conditioned flag (2026-12-09).
 
     # A scalar-class primal block (every cone, GroupL2, L2, a default ProxBlock)
     # accepts one primal step. Constructors that can solve their problem with
@@ -3779,7 +3778,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
             shift=DEFAULT_SHIFT if metric_shift is None else metric_shift,
             domain=metric_domain, smfe_iters=smfe_iters, smfe_probes=smfe_probes,
             smfe_schedule=smfe_schedule, cache_operators=tuple(ops),
-            well_conditioned=well_conditioned_ops, metric_initial=metric_initial,
+            metric_initial=metric_initial,
             payoff=metric_payoff)
         equil_diag = construction_report.get("diagnostics", {})
         # A declared full column shape travels as a BlockMetric carrier on the
@@ -3790,10 +3789,9 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
             construction_report["columns"]["shape"] = column_shape.describe()
         if construction_report["columns"].get("kind") == "full" and column_shape is None:
             # A declared k x k class must arrive with its shape or be refused.
-            # Whatever path returned a "full" record without a carrier (the
-            # well-conditioned scalar skip would, if it ever accepted the full
-            # kind again) would otherwise hand the loop one scalar step under
-            # the name of a k x k class. Refused, with the regime named.
+            # Whatever path returned a "full" record without a carrier would
+            # otherwise hand the loop one scalar step under the name of a k x k
+            # class. Refused, with the regime named.
             raise ValueError(
                 f"metric_columns={construction_report['columns'].get('declared')!r} was declared "
                 f"and the constructor (regime {construction_report.get('regime')!r}) returned no "
@@ -3817,6 +3815,13 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
             matvec, rmatvec, n, m, scalar_spans, probes=probes)
     elif equilibrate == "scalar":
         if operator_norm == "bound":
+            # STRUCTURE-USING (Miria, 2026-12-09). This opt-in takes the scalar
+            # step 0.99 / bound from the norm_bound each dual operator declares
+            # about itself, instead of a power estimate from products (the
+            # default operator_norm="power"). It reads a declared fact, not an
+            # array, and the operator-only contract of the paper does not cover
+            # it. A declared bound that is not a true upper bound gives steps
+            # that violate the stability condition.
             # Every dual operator declares a proven upper bound on its norm,
             # for example sqrt(2 d_max) for a node-arc incidence operator, and
             # ||[K_1; ...; K_B]||_2 <= sqrt(sum ||K_i||_2^2).  The steps then

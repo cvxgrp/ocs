@@ -52,6 +52,59 @@
   centering, which used the known eigenstructure of `K K^T`. The two starts differ by a multiple of the null
   vector `(1, -1)`, so `K^T y`, and with it every plan iterate, is the same up to rounding
   (tests/test_transport_products_start.py).
+- 2026-12-09: three more opt-in paths reach the operator only through its products, and the structure-using ones
+  that remain are labeled. `refine="auto"` no longer reads anything about the operator. Its Jacobi preconditioner
+  is the inverse of a diagonal estimated from 16 random sign probes of the route's normal operator (`K_S^T K_S` for
+  the fixed-support lasso correction, `K M_S K^T` for the active-support transport correction), the mean of
+  `z * (A z)`, one forward and one adjoint product per probe. The column probe `K e_j` that ran when an operator
+  declared `well_conditioned`, the squared entries (`sq_matvec`) and the support graph of a `MarginalOperator` are
+  gone. The active-support correction projects its Newton right side onto the range of `K M_S` through products,
+  as `K M_S w` with `w` the least-squares solution from a second Krylov solve, in place of the marginal operator's
+  gauge, so its Newton system is consistent on any support. Every bound, exit and record field of the stage is
+  kept. Each record carries `jacobi`, `jacobi_probes` and `jacobi_diagonal`, and the active-support record's
+  `nullspace` names the projection and carries its Krylov record (`projection_solve`) where it carried the count of
+  support-graph components (tests/test_refine_auto.py runs both routes with the operator objects of the structure
+  record made untouchable). `equilibrate="construct"` builds its metric from products on every family. The scalar
+  step it took when every operator declared `well_conditioned`, with a report claiming it matched
+  `equilibrate="sgd"` byte for byte, is removed. On such a family the natural declaration now runs SMFE and hands
+  the solver the same steps as `equilibrate="sgd"`, byte for byte (tests/test_metric_columns_full.py). No path of
+  the solver now acts on `well_conditioned`. `iteration_kernel=ocs.experimental.flow_step` takes the ridge as the
+  identity term the examples write, `ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu))`, with `mu` read
+  from the block, and refuses a ridge written through `ocs.Diagonal` with an error that names the identity form,
+  instead of reading the diagonal's entries. It still applies the flow incidence through its sparse nonzeros, a
+  sparse product. The no-DC imaging witness (`ocs.solver.nodc_witness`, `ocs.solver.nodc_tiled`),
+  `operator_norm="bound"` and the transport interface's `accuracy="marginal_bracket"` gate are labeled
+  structure-using in their documentation, with no change in behavior.
+- 2026-12-09: the certified gap's rounding guard reaches every operator through its products only. When the
+  primal term is `NonNeg` or `L1`, the coupling `-K^T y - c` of a dual witness is decided in float32, as before,
+  and again on `K^T y` recomputed in scoped float64 through each operator's own `rmatvec`, applied to the float64
+  copy of the same witness. Every operator is treated alike. This replaces the class-specific guards, which read
+  the arrays of `Dense`, `Diagonal` and `Weighted` over `BinPack` (an entrywise `|K|` envelope, chunked over tasks
+  for large bin-packing operators), the dimensions of the transport marginal operator, and the indices of
+  `FFTMask` (a reimplemented float64 adjoint). An operator whose adjoint does not return float64 (its closure
+  casts to float32, cannot be traced in float64, or fails when run with float64 off, as a host callback does)
+  contributes its float32 product, and a family in which no operator evaluates in float64 keeps the float32
+  decision alone. This is decided once per family, at the first assessment, from the adjoint's abstract
+  evaluation and one float64 adjoint product of the zero vector. The report says which:
+  `coupling_arithmetic_guard` is `"float64_adjoint_products"` or `"operator_callback_arithmetic"`. The float64
+  decision is tolerance-free on the float64 products, so it no longer encloses their own rounding, as the
+  epistemic limit of the bound already states. Proposals (the ray searches, the feasible anchor and the shift
+  route) are placed inside the orthant by the measured float32-to-float64 discrepancy of their direction's
+  adjoint, and the l1 scaled fallback engages within the same measured band. Every other `NonNeg` or `L1` family
+  now gets the float64 decision too, so it can refuse a dual that the float32 test alone accepted, for example
+  an l1 dual at float32(lam) when lam is not a float32 number. The report fields `n_dense_*`, `n_structured_*`,
+  `n_fft_float64_adjoints`, `dense_assessment_matrix_dtype` and `structured_assessment_dtype` are replaced by
+  `n_float64_adjoints`, and the `fft_l1_*` fields are renamed `l1_*`. The `"ridge"` dual route is now eligible for
+  the constant ridge written as `ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu))`, with mu read from the
+  block, and no longer for a `Diagonal` ridge, so it reads nothing from any operator. The `"packing"` route is
+  unchanged and labeled structure-using. It reads the resource matrix and the dimensions of `BinPack`, since the
+  assignment dual of a task is a maximum over the columns that task touches, which products alone do not give.
+  The label is recorded in `DUAL_ROUTE_STRUCTURE_USING`, in `meta["dual_routes"]["structure_using"]` and in each
+  consultation's entry of `Solution.gap_history`. tests/test_criterion7_contracts.py checks that the cancelled
+  negative slack is refused through `Dense`, `BinPack` and opaque closures alike,
+  tests/test_assessment_products_only.py that a bin-packing operator and an opaque closure with the same products
+  certify only float64-feasible duals and refuse a violated one, and tests/test_fft_l1_coupling.py that the old
+  Fourier false pass is refused and recovered inside the domain.
 
 ## 0.3.9 (2026-11-18)
 

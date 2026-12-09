@@ -3,6 +3,16 @@
 Qualification compares every returned scalar to the blocked CPU implementation.
 This is not interval arithmetic. No cached optimizer marginal is trusted.
 OCS and QDROT use this identical checker from actual host return arrays.
+
+STRUCTURE-USING (Miria, 2026-12-09). The "marginal_bracket" gate holds the plan
+as an N x M matrix and uses the marginal operator's known structure. It forms
+the row and column sums of the plan and the dual slack u_i + v_j - c_ij
+directly, and it rounds the plan onto the transport polytope with row and
+column scalings and a rank-one correction of the remaining deficits, a step
+that has no expression through forward and adjoint products of an opaque
+operator. It is opt-in only (the transport interface's default criterion is
+"relative_residuals"), and the operator-only contract of the paper does not
+cover it.
 """
 import numpy as np
 import jax,jax.numpy as jnp

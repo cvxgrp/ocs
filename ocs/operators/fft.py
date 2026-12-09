@@ -17,9 +17,8 @@ class FFTMask(LinearOperator):
     """K x = [Re; Im] of (orthonormal FFT of x) restricted to `idx` frequencies.
 
     A subset of orthonormal-FFT rows: columns/rows already ~uniform norm. It
-    declares ``well_conditioned``, which only the opt-in
-    ``equilibrate="construct"`` path reads. The default equilibration (SMFE)
-    scales it from products, like any other operator.
+    declares ``well_conditioned``, which no path of the solver acts on. Every
+    equilibration scales it from products, like any other operator.
 
     ``real_fft=None`` uses a real transform for lengths at least ``2**21``;
     smaller transforms retain the complex implementation. This performance

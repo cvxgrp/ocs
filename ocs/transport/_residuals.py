@@ -59,7 +59,8 @@ from ._norm import residual_norm
 #: Selectable acceptance tests of the transport interface.
 #: ``"relative_residuals"``: e_p <= tol and e_d <= tol (criterion e-stop-res).
 #: ``"marginal_bracket"``: the former test, relative marginal error, relative
-#: negative part and relative objective bracket each <= 1e-3.
+#: negative part and relative objective bracket each <= 1e-3. Structure-using:
+#: it rounds the plan with row and column scalings (see _assessment.py).
 CRITERIA = ("relative_residuals", "marginal_bracket")
 TOLERANCE = 1e-3
 f64 = jnp.float64
