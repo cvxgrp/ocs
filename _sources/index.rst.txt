@@ -1,4 +1,4 @@
-.. image:: _static/ocs_logo.svg
+.. image:: _static/ocs_wordmark.svg
   :width: 420
   :alt: OCS
   :align: center
@@ -105,7 +105,7 @@ Bug reports and questions are welcome on the
 Citing
 ------
 
-A paper describing OCS, by Miria Feng and Stephen Boyd, is in preparation,
+The paper describing OCS, by Miria Feng and Stephen Boyd, is in preparation,
 see :doc:`citing </citing/index>`.
 
 .. toctree::

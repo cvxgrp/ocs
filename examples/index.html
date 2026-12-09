@@ -9,7 +9,7 @@
   <title>Examples &mdash; OCS</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=9edc463e" />
-      <link rel="stylesheet" type="text/css" href="../_static/css/ocs_theme.css?v=f23c3829" />
+      <link rel="stylesheet" type="text/css" href="../_static/css/ocs_theme.css?v=fcf4c655" />
 
   
     <link rel="shortcut icon" href="../_static/favicon.ico"/>
@@ -37,7 +37,7 @@
           
           <a href="../index.html">
             
-              <img src="../_static/ocs_wordmark.svg" class="logo" alt="Logo"/>
+              <img src="../_static/ocs_logo.svg" class="logo" alt="Logo"/>
           </a>
 <div role="search">
   <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
@@ -108,8 +108,8 @@
 differentiation.
 A subclass of <code class="docutils literal notranslate"><span class="pre">ocs.LinearOperator</span></code> can instead supply <code class="docutils literal notranslate"><span class="pre">matvec</span></code> and
 <code class="docutils literal notranslate"><span class="pre">rmatvec</span></code> directly.
-The same example with its checks, a batch of instances, and the certified gap
-is <a class="reference external" href="https://github.com/cvxgrp/ocs/blob/main/examples/hello_world.py">examples/hello_world.py</a>.</p>
+The same example with its checks, and a batch of instances is
+<a class="reference external" href="https://github.com/cvxgrp/ocs/blob/main/examples/hello_world.py">examples/hello_world.py</a>.</p>
 </section>
 <section id="cvxpy">
 <h2>CVXPY<a class="headerlink" href="#cvxpy" title="Link to this heading"></a></h2>
@@ -134,10 +134,6 @@ matrix.</p>
 <p>By default a point is accepted when the relative primal and dual residuals of
 an exact subgradient pair, built from the returned point by one proximal
 evaluation per block, are at most <code class="docutils literal notranslate"><span class="pre">tol</span></code>.
-The option <code class="docutils literal notranslate"><span class="pre">compile(accuracy=&quot;objective_gap&quot;)</span></code> accepts instead on a
-certified relative gap between the objective and a dual lower bound.
-<code class="docutils literal notranslate"><span class="pre">sol.status</span></code> is <code class="docutils literal notranslate"><span class="pre">solved</span></code> when the selected test passed, and
-<code class="docutils literal notranslate"><span class="pre">sol.accuracy_criterion</span></code> names the test.
 The default tolerance is <code class="docutils literal notranslate"><span class="pre">tol=1e-3</span></code>.
 The tests are described in full in <a class="reference internal" href="../guide.html#accuracy"><span class="std std-ref">Accuracy</span></a>.</p>
 </section>

@@ -26,8 +26,8 @@ The following code minimizes :math:`(1/2)\|Kx - b\|_2^2` subject to
 differentiation.
 A subclass of ``ocs.LinearOperator`` can instead supply ``matvec`` and
 ``rmatvec`` directly.
-The same example with its checks, a batch of instances, and the certified gap
-is `examples/hello_world.py
+The same example with its checks, and a batch of instances is
+`examples/hello_world.py
 <https://github.com/cvxgrp/ocs/blob/main/examples/hello_world.py>`_.
 
 CVXPY
@@ -57,10 +57,6 @@ Accuracy
 By default a point is accepted when the relative primal and dual residuals of
 an exact subgradient pair, built from the returned point by one proximal
 evaluation per block, are at most ``tol``.
-The option ``compile(accuracy="objective_gap")`` accepts instead on a
-certified relative gap between the objective and a dual lower bound.
-``sol.status`` is ``solved`` when the selected test passed, and
-``sol.accuracy_criterion`` names the test.
 The default tolerance is ``tol=1e-3``.
 The tests are described in full in :ref:`guide:Accuracy`.
 
