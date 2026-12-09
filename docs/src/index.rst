@@ -105,7 +105,7 @@ Bug reports and questions are welcome on the
 Citing
 ------
 
-A paper describing OCS, by Miria Feng and Stephen Boyd, is in preparation,
+The paper describing OCS, by Miria Feng and Stephen Boyd, is in preparation,
 see :doc:`citing </citing/index>`.
 
 .. toctree::
