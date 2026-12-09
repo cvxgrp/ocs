@@ -75,23 +75,17 @@ Before solving, OCS scales the problem, replacing each `K_i` with
 `D_i K_i E`. The matrix `E` is diagonal and common to all the blocks, and
 `D_i` scales the rows of block `i`. The proximal operator of block `i` is then
 evaluated in the metric `H_i = D_i^2`, so `D_i` is chosen in the class of
-`f_i`. The goal is a scaled operator whose rows and columns have similar norms.
-The scaling is computed from forward and adjoint products with random vectors,
-by the stochastic matrix-free method of Diamond and Boyd, and all the blocks
-are scaled together because `E` is shared. There are three types of scaling:
+`f_i`.
 
 1. **Scalar scaling.** `D_i` is a positive multiple of the identity. It scales
-   all the rows of the block by the same factor, so the goal holds on average
-   over the rows.
+   all the rows of the block by the same factor.
 2. **Diagonal scaling.** `D_i` is diagonal with positive entries. It scales
-   each row of the block, so the goal holds row by row. This is traditional
-   equilibration.
+   each row of the block separately. This is traditional equilibration.
 3. **Full scaling.** `D_i` is any positive definite matrix. It scales the block
-   in any direction, so the goal holds exactly, with orthogonal rows. It can
-   remove ill
-   conditioning inside a block that scalar and diagonal scaling cannot change,
-   but each iteration then costs more. A block made of groups of the same
-   size shares one small matrix among its groups.
+   in any direction. It can remove ill conditioning inside a block that scalar
+   and diagonal scaling cannot change, but each iteration then costs more. A
+   block made of groups of the same size shares one small matrix among its
+   groups.
 
 By default OCS uses diagonal scaling where a block supports it, and scalar
 scaling otherwise. A richer scaling, including full scaling, is chosen per
