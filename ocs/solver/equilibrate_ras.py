@@ -35,8 +35,8 @@ import jax.numpy as jnp
 from .equilibrate import _power_norm
 
 
-def exact_equilibration(matvec, rmatvec, n, m, scalar_spans=(), *, iters=40,
-                        probes=16, safety=0.9, seed=0, M_clip=6.0):
+def ras_equilibration(matvec, rmatvec, n, m, scalar_spans=(), *, iters=40,
+                      probes=16, safety=0.9, seed=0, M_clip=6.0):
     """RAS equilibration in log space, squared sums estimated from products.
 
     Returns (tau, sigma, scaled_norm) like ``smfe_equilibration``:
@@ -47,7 +47,7 @@ def exact_equilibration(matvec, rmatvec, n, m, scalar_spans=(), *, iters=40,
     iters = int(iters)
     probes = int(probes)
     if iters < 2 or probes < 1:
-        raise ValueError("exact equilibration needs iters >= 2 and probes >= 1")
+        raise ValueError("RAS equilibration needs iters >= 2 and probes >= 1")
     first_avg = iters // 2
     r_tgt = jnp.sqrt(jnp.float32(n) / jnp.float32(m))
     s_tgt = jnp.sqrt(jnp.float32(m) / jnp.float32(n))

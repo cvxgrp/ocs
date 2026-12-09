@@ -1,4 +1,4 @@
-"""Operator-only variant of the PDHG-ADMM imaging hybrid (imaging_hybrid_tight), 2026-10-27.
+"""Product-CG variant of the PDHG-ADMM imaging hybrid (imaging_hybrid_tight), 2026-10-27.
 
 Development only. Everything is the tight hybrid's: the own zero-start PDHG parent, the split
 q = Dx, the shrink and multiplier updates, the candidate, the assessment and the acceptance. The
@@ -12,18 +12,20 @@ inverse of the periodic Laplacian-plus-mask symbol. Here the normal operator is 
 products with F, F^T, D and D^T, the same forward and adjoint maps the PDHG phase uses (F: rfft
 and frequency gather, F^T: scatter and irfft, D: forward differences, D^T: their adjoint). The
 CG preconditioner is either none (``preconditioner='none'``) or the inverse of a diagonal
-estimated from Rademacher probes of the same normal operator (``'jacobi'``), so K is accessed
-only through products. The rank-one mean term of the tight version, which fixes the known
-constant null direction of a no-DC problem, is kept unchanged; it does not touch the operator.
+estimated from Rademacher probes of the same normal operator (``'jacobi'``), so the normal
+operator is reached only through products. The rank-one mean term of the tight version, which
+fixes the known constant null direction of a no-DC problem, is kept unchanged. It applies no
+operator, but it comes from the operators' known structure (below).
 The CG iteration cap is a constructor argument (the tight version's 256 is too small without
-the analytic preconditioner); the nominal tolerance 1e-6 and the actual-residual refusal 1e-4
+the analytic preconditioner). The nominal tolerance 1e-6 and the actual-residual refusal 1e-4
 are unchanged.
 
-STRUCTURE-USING despite its name (Miria, 2026-12-08).  The rank-one term z.mean() in the
+STRUCTURE-USING (Miria, 2026-12-08).  The rank-one term z.mean() in the
 x-update fixes the constant null direction that is known from the no-DC structure of F and D,
 not found from products, and the class inherits the tight hybrid's structure-using paths
 (imaging_hybrid_tight).  The normal operator itself is applied by products.  The operator-only
-contract of the paper does not cover this class.
+contract of the paper does not cover this class.  It was named OperatorOnlyHybrid (module
+imaging_hybrid_oponly) until 2026-12-08, and was renamed because it is not operator only.
 """
 import numpy as np
 import jax
@@ -33,8 +35,8 @@ from jax import lax
 from .imaging_hybrid_tight import HybridImaging
 
 
-class OperatorOnlyHybrid(HybridImaging):
-    """PDHG followed by ADMM for the no-DC imaging model; structure-using (module docstring)."""
+class ProductCGHybrid(HybridImaging):
+    """PDHG followed by ADMM for the no-DC imaging model, structure-using (see the module docstring)."""
 
     #: Not covered by the operator-only contract (the rank-one null-direction term).
     structure_using = True
@@ -44,12 +46,12 @@ class OperatorOnlyHybrid(HybridImaging):
         if preconditioner not in ('none', 'jacobi'):
             raise ValueError("preconditioner must be 'none' or 'jacobi'")
         self.preconditioner = preconditioner
-        self._oponly_cg_limit = int(cg_limit)
+        self._product_cg_limit = int(cg_limit)
         self._probes = int(probes)
         self._precond_inv = None
         self.probe_applications = 0
         super().__init__(shape, idx, b, lam=lam, slab_bytes=slab_bytes, accuracy=accuracy, tol=tol)
-        self.cg_limit = self._oponly_cg_limit
+        self.cg_limit = self._product_cg_limit
 
     def _build_admm(self):
         # Rebuild the parent's ADMM pieces (split slabs, shrink update), then replace the
@@ -57,7 +59,7 @@ class OperatorOnlyHybrid(HybridImaging):
         super()._build_admm()
         D, H, W = self.shape
         n, k, nh = self.n, self.k, self.n // 2 + 1
-        beta, tol, limit = self.beta, self.cg_tolerance, self._oponly_cg_limit
+        beta, tol, limit = self.beta, self.cg_tolerance, self._product_cg_limit
 
         def F(z, ops):                  # forward data map, as in StreamingImaging.dual_data
             half, flip, _ = ops
@@ -109,9 +111,9 @@ class OperatorOnlyHybrid(HybridImaging):
             return x, it, jnp.linalg.norm(r) / den, jnp.linalg.norm(rhs - action(x, ops)) / den
 
         self.cg = jax.jit(cg, donate_argnums=(0, 1))
-        self.normal_oponly = jax.jit(action)
-        self.F_oponly, self.FT_oponly = jax.jit(F), jax.jit(FT)
-        self.D_oponly, self.DT_oponly = jax.jit(Dfwd), jax.jit(Dadj)
+        self.normal_products = jax.jit(action)
+        self.F_products, self.FT_products = jax.jit(F), jax.jit(FT)
+        self.D_products, self.DT_products = jax.jit(Dfwd), jax.jit(Dadj)
 
         def probe(key, ops):
             z = jax.random.rademacher(key, (n,), dtype=jnp.float32)

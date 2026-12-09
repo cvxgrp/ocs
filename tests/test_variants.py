@@ -118,3 +118,13 @@ def test_pdhg_admm_needs_a_non_quadratic_term():
     fam = ocs.minimize([ocs.least_squares(op @ x - ocs.Parameter("b"))])
     with pytest.raises(ValueError, match="not a sum of squares"):
         fam.compile(variant="pdhg_admm")
+
+
+def test_the_hybrid_is_exported_as_product_cg_and_the_former_name_warns():
+    # Renamed 2026-12-08: the class uses the imaging operators' structure, so "OperatorOnly" was wrong.
+    import ocs.variants as variants
+    from ocs.solver.imaging_hybrid_productcg import ProductCGHybrid
+    assert "ProductCGHybrid" in variants.__all__ and "OperatorOnlyHybrid" not in variants.__all__
+    assert variants.ProductCGHybrid is ProductCGHybrid and ProductCGHybrid.structure_using
+    with pytest.warns(DeprecationWarning, match="ProductCGHybrid"):
+        assert variants.OperatorOnlyHybrid is ProductCGHybrid

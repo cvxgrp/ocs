@@ -191,13 +191,13 @@ def cube_data(seed=0):
     return idx, np.r_[z.real, z.imag].astype(np.float32)
 
 
-def test_operator_only_variant_accepts_on_the_residuals_at_its_checks():
-    from ocs.solver.imaging_hybrid_oponly import OperatorOnlyHybrid
+def test_product_cg_variant_accepts_on_the_residuals_at_its_checks():
+    from ocs.solver.imaging_hybrid_productcg import ProductCGHybrid
     idx, b = cube_data()
     # At 1e-3 this small instance already passes at the PDHG parent (e ~ 8e-4);
     # 1e-5 makes the ADMM phase and its checks run.
     tol = 1e-5
-    fam = OperatorOnlyHybrid(CUBE, idx, b, slab_bytes=8 * 8 * 3 * 4 * 2, cg_limit=4096, tol=tol)
+    fam = ProductCGHybrid(CUBE, idx, b, slab_bytes=8 * 8 * 3 * 4 * 2, cg_limit=4096, tol=tol)
     assert fam.accuracy == "relative_residuals" and fam.ns == 4
     checks = []
     result = fam.solve(max_updates=150, seconds=900,
@@ -224,9 +224,9 @@ def test_operator_only_variant_accepts_on_the_residuals_at_its_checks():
 
 
 def test_the_certified_gap_stays_selectable_on_the_variant():
-    from ocs.solver.imaging_hybrid_oponly import OperatorOnlyHybrid
+    from ocs.solver.imaging_hybrid_productcg import ProductCGHybrid
     idx, b = cube_data()
-    fam = OperatorOnlyHybrid(CUBE, idx, b, cg_limit=4096, accuracy="objective_gap", tol=1e-5)
+    fam = ProductCGHybrid(CUBE, idx, b, cg_limit=4096, accuracy="objective_gap", tol=1e-5)
     result = fam.solve(max_updates=30, seconds=900)
     assert result.accuracy_criterion == "objective_gap"
     report = result.assessment

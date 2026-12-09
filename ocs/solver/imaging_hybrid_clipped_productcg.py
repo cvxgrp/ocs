@@ -1,4 +1,4 @@
-"""Operator-only ADMM x-update in the accepted billion-scale hybrid (ClippedResidentHybrid), 2026-10-27.
+"""Product-CG ADMM x-update in the accepted billion-scale hybrid (ClippedResidentHybrid), 2026-10-27.
 
 Development only, for one measurement. Everything is ClippedResidentHybrid's: the own zero-start PDHG
 parent, the resident TV multiplier and cached right-hand side, the shrink and multiplier updates, the
@@ -8,11 +8,12 @@ rank-one mean term) is applied only through products with F, F^T and the three c
 their adjoints, with no preconditioner, in place of the Fourier-diagonal action and the analytic
 periodic-symbol preconditioner. D^T D is applied one gradient component at a time (the same map as
 D^T(D z), without a 3N temporary). The nominal tolerance 1e-6 and the actual-residual refusal 1e-4 are
-unchanged; the iteration cap per solve is a constructor argument.
+unchanged. The iteration cap per solve is a constructor argument.
 
 STRUCTURE-USING (Miria, 2026-12-08): the rank-one mean term and the inherited hybrid paths use the
 operators' known no-DC and Fourier structure (imaging_hybrid_tight).  The operator-only contract of
-the paper does not cover this class.
+the paper does not cover this class.  It was ClippedResidentOperatorOnly (module
+imaging_hybrid_clipped_oponly) until 2026-12-08, and was renamed because it is not operator only.
 """
 import jax
 import jax.numpy as jnp
@@ -22,17 +23,17 @@ import numpy as np
 from .imaging_hybrid_clipped import ClippedResidentHybrid
 
 
-class ClippedResidentOperatorOnly(ClippedResidentHybrid):
+class ClippedResidentProductCG(ClippedResidentHybrid):
     def __init__(self, *args, cg_limit=16384, **kwargs):
-        self._oponly_cg_limit = int(cg_limit)
+        self._product_cg_limit = int(cg_limit)
         super().__init__(*args, **kwargs)
-        self.cg_limit = self._oponly_cg_limit
+        self.cg_limit = self._product_cg_limit
 
     def _build_admm(self):
         super()._build_admm()
         D, H, W = self.shape
         n, k, nh = self.n, self.k, self.n // 2 + 1
-        beta, tol, limit = self.beta, self.cg_tolerance, self._oponly_cg_limit
+        beta, tol, limit = self.beta, self.cg_tolerance, self._product_cg_limit
 
         def F(z, ops):                      # forward data map, as StreamingImaging.dual_data
             half, flip, _ = ops
@@ -74,7 +75,7 @@ class ClippedResidentOperatorOnly(ClippedResidentHybrid):
             return x, it, jnp.linalg.norm(r) / den, jnp.linalg.norm(rhs - action(x, ops)) / den
 
         self.cg = jax.jit(cg, donate_argnums=(0, 1))
-        self.normal_oponly = jax.jit(action)
+        self.normal_products = jax.jit(action)
 
     def _ops(self):
         idx = np.asarray(self.idx)

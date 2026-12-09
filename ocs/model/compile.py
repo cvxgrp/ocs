@@ -13,6 +13,7 @@ import functools
 import math
 import numbers
 import types
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -3470,6 +3471,13 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     ``WITNESS_CONTRACTION_DEFAULT``.  Recorded in ``meta["witness_contraction"]``.
     """
     n = family.n
+    if isinstance(equilibrate, str) and equilibrate == "exact":
+        # Renamed 2026-12-08: the method estimates the squared row and column
+        # sums from probes through the products and balances them by RAS, so
+        # it no longer reads entries and "exact" no longer describes it.
+        warnings.warn('equilibrate="exact" is now equilibrate="ras"', DeprecationWarning,
+                      stacklevel=2)
+        equilibrate = "ras"
     witness_contraction = _check_witness_contraction(witness_contraction)
     dual_routes = _check_dual_routes(dual_routes)
     # The variant the caller asked for; None is the default (tree_plain,
@@ -3726,12 +3734,12 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         _validate_given_metric(tau, sigma, n, m, blocks, slices, tuple(term_metrics),
                                layout_note=_given_layout_note(dual, dual_positions, blocks, slices,
                                                               m))
-    elif equilibrate == "exact":                 # RAS alternation from operator products
+    elif equilibrate == "ras":                   # RAS alternation from operator products
         # The squared row and column sums are estimated with random sign
         # probes through matvec and rmatvec, on every family: no operator's
         # entries, arrays or declared facts are read.
-        from ..solver.equilibrate_exact import exact_equilibration
-        tau, sigma, scaled_norm = exact_equilibration(matvec, rmatvec, n, m, scalar_spans)
+        from ..solver.equilibrate_ras import ras_equilibration
+        tau, sigma, scaled_norm = ras_equilibration(matvec, rmatvec, n, m, scalar_spans)
     elif construct:                              # DECLARED class: build the metric
         # The caller declared what it wants; ocs.solver.metric_construct builds
         # it from operator products only and reports exactly what it built. A
@@ -3816,7 +3824,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
             tau = jnp.asarray(t0, jnp.float32)
             sigma = jnp.asarray(s0, jnp.float32)
     else:
-        raise ValueError("equilibrate must be 'scalar', 'diagonal', 'sgd', 'diagpp', 'exact', "
+        raise ValueError("equilibrate must be 'scalar', 'diagonal', 'sgd', 'diagpp', 'ras', "
                          "'construct', or ('given', tau, sigma[, scaled_norm])")
 
     if primal_weight != 1.0:
@@ -3832,7 +3840,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         # A coupled primal prox (e.g. PSD) cannot consume coordinatewise steps.
         # SMFE already solved its construction with one tied primal step and
         # measured the norm of that metric, so the reduction below is the
-        # identity there. For other metrics (given, exact RAS, diagonal,
+        # identity there. For other metrics (given, RAS, diagonal,
         # diagpp) lowering every step to their minimum preserves the spectral
         # safety bound without another operator pass. It is not a good choice:
         # columns the operator never touches drag the minimum down while

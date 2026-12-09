@@ -124,7 +124,7 @@ operator is read, and neither is its class or any fact it declares about
 itself: the first identity term without an offset is the primal term and
 every other term is a dual term, and the scaling is the stochastic
 matrix-free equilibration, from products. The scaling options
-`equilibrate="exact"` and `metric_classes={i: "spatial_full"}` estimate what
+`equilibrate="ras"` and `metric_classes={i: "spatial_full"}` estimate what
 they need from random sign probes through the same products, and the
 variants take their steps from power estimates of the operator norm. The
 certified gap is the opt-in exception. It is evaluated under
@@ -145,7 +145,7 @@ declares itself well conditioned, and
 sparse arrays of the flow incidence. The specialized transport solver
 centers its starting potentials with a closed-form solve of the marginal
 operator's Gram system, which uses that operator's known structure. The hybrid imaging variants
-(`ocs.variants.OperatorOnlyHybrid`) use the imaging operators' Fourier
+(`ocs.variants.ProductCGHybrid`) use the imaging operators' Fourier
 structure. The validation harness `ocs.cvxpy_harness` forms the matrix. The
 options differ otherwise only in
 what they need from the block functions.
