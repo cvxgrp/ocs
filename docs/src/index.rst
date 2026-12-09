@@ -1,4 +1,4 @@
-.. image:: _static/ocs_wordmark.svg
+.. image:: _static/ocs_logo.svg
   :width: 420
   :alt: OCS
   :align: center

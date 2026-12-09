@@ -1,7 +1,7 @@
 <h1 align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/src/_static/ocs_wordmark_dark.svg">
-  <img src="docs/src/_static/ocs_wordmark.svg" alt="OCS" width="450">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/src/_static/ocs_logo_dark.svg">
+  <img src="docs/src/_static/ocs_logo.svg" alt="OCS" width="450">
 </picture>
 </h1>
 
