@@ -1,0 +1,217 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="./">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OCS &mdash; OCS</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="_static/css/ocs_theme.css?v=f23c3829" />
+
+  
+    <link rel="shortcut icon" href="_static/favicon.ico"/>
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=9f76a604"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script>window.MathJax = {"output": {"linebreaks": {"inline": false}}, "options": {"processHtmlClass": "tex2jax_process|mathjax_process|math|output_area"}}</script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
+    <script src="_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="Install" href="install/index.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="#">
+            
+              <img src="_static/ocs_wordmark.svg" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="install/index.html">Install</a></li>
+<li class="toctree-l1"><a class="reference internal" href="examples/index.html">Examples</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guide.html">User guide</a></li>
+<li class="toctree-l1"><a class="reference internal" href="quadratic_transport.html">Prepared quadratic transport</a></li>
+<li class="toctree-l1"><a class="reference internal" href="help/index.html">Help</a></li>
+<li class="toctree-l1"><a class="reference internal" href="citing/index.html">Citing</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="#">OCS</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="#" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">OCS</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="_sources/index.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <a class="reference external image-reference" href="https://github.com/cvxgrp/ocs"><img alt="OCS" class="align-center" src="_images/ocs_logo.svg" width="420" />
+</a>
+<p class="ocs-tagline"><strong>A scalable, fast, high-throughput GPU solver.</strong></p>
+<p>OCS (Operator-native Convex Solver) is a numerical optimization package for
+solving large-scale convex problems on GPUs, in which each linear operator is
+given only as a function.
+The code is available on <a class="reference external" href="https://github.com/cvxgrp/ocs">GitHub</a>.
+It solves problems of the form</p>
+<div class="math notranslate nohighlight">
+\[\begin{array}{ll}
+\mbox{minimize} &amp; f_1(K_1 x + b_1) + \cdots + f_B(K_B x + b_B)
+\end{array}\]</div>
+<p>over the variable</p>
+<table class="ocs-data docutils align-default">
+<colgroup>
+<col style="width: 28.6%" />
+<col style="width: 71.4%" />
+</colgroup>
+<tbody>
+<tr class="row-odd"><td><p><span class="math notranslate nohighlight">\(x \in \mathbf{R}^n\)</span></p></td>
+<td><p>primal variable</p></td>
+</tr>
+</tbody>
+</table>
+<p>with data, for each block <span class="math notranslate nohighlight">\(i = 1, \ldots, B\)</span>,</p>
+<table class="ocs-data docutils align-default">
+<colgroup>
+<col style="width: 28.6%" />
+<col style="width: 71.4%" />
+</colgroup>
+<tbody>
+<tr class="row-odd"><td><p><span class="math notranslate nohighlight">\(K_i \in \mathbf{R}^{m_i \times n}\)</span></p></td>
+<td><p>linear operator, given only by its products <span class="math notranslate nohighlight">\(K_i x\)</span> and
+<span class="math notranslate nohighlight">\(K_i^T y\)</span>, see <a class="reference internal" href="guide.html#operators"><span class="std std-ref">Operators</span></a></p></td>
+</tr>
+<tr class="row-even"><td><p><span class="math notranslate nohighlight">\(b_i \in \mathbf{R}^{m_i}\)</span></p></td>
+<td><p>data vector</p></td>
+</tr>
+<tr class="row-odd"><td><p><span class="math notranslate nohighlight">\(f_i : \mathbf{R}^{m_i} \to \mathbf{R} \cup \{+\infty\}\)</span></p></td>
+<td><p>closed convex function from a library of proximal blocks, see
+<a class="reference internal" href="guide.html#proximal-blocks"><span class="std std-ref">Proximal blocks</span></a></p></td>
+</tr>
+</tbody>
+</table>
+<p>OCS reaches each <span class="math notranslate nohighlight">\(K_i\)</span> only through the products <span class="math notranslate nohighlight">\(K_i x\)</span> and
+<span class="math notranslate nohighlight">\(K_i^T y\)</span> on its default path, so its matrix is never formed.
+The few options that read more are listed in <a class="reference internal" href="guide.html#accuracy"><span class="std std-ref">Accuracy</span></a>.
+A problem family, with fixed operators and changing data, is compiled once
+and then solved for many instances, one at a time or as a batch.
+OCS uses the primal-dual hybrid gradient method (PDHG) with a matrix-free
+equilibration.</p>
+<p>At termination, <code class="docutils literal notranslate"><span class="pre">sol.status</span></code> is <code class="docutils literal notranslate"><span class="pre">solved</span></code> when the returned point passed
+the selected <a class="reference internal" href="guide.html#accuracy"><span class="std std-ref">stopping test</span></a>.
+By default a point is accepted when the relative primal and dual residuals
+of an exact subgradient pair, built from the returned point by one proximal
+evaluation per block, are at most <code class="docutils literal notranslate"><span class="pre">tol</span></code>.
+The option <code class="docutils literal notranslate"><span class="pre">compile(accuracy=&quot;objective_gap&quot;)</span></code> accepts instead on a
+certified relative gap between the objective and a dual lower bound, and
+<code class="docutils literal notranslate"><span class="pre">sol.accuracy_criterion</span></code> names the test that was applied.
+The default tolerance is <code class="docutils literal notranslate"><span class="pre">tol=1e-3</span></code>.</p>
+<section id="features">
+<h1>Features<a class="headerlink" href="#features" title="Link to this heading"></a></h1>
+<ul class="simple">
+<li><p><strong>Operator-native</strong>: each operator is a function. On the default path it is
+reached only through its forward and adjoint products, and no array, class
+or declared fact of an operator is read. See <a class="reference internal" href="guide.html#accuracy"><span class="std std-ref">Accuracy</span></a> for the
+opt-in paths that read more.</p></li>
+<li><p><strong>Built for GPUs</strong>: OCS runs on JAX, with the iterates in single precision
+on an NVIDIA GPU, and small problems also run on a CPU.</p></li>
+<li><p><strong>Compile once, solve many</strong>: a family is compiled once, and each instance
+is a change of data, solved alone or with a whole batch in one GPU call.</p></li>
+<li><p><strong>Matrix-free equilibration</strong>: the stochastic matrix-free method of Diamond
+and Boyd, from operator products alone, with richer per-term metrics on
+request, see <a class="reference internal" href="guide.html#scaling"><span class="std std-ref">Scaling</span></a>.</p></li>
+<li><p><strong>Two stopping tests</strong>: the relative residuals of an exact subgradient pair
+by default, and a certified objective gap as an option.</p></li>
+<li><p><strong>Variants</strong>: plain PDHG by default, PDHG with Halpern steps and restarts,
+PDHG followed by ADMM, and a streaming executor for the largest imaging
+problems, see <a class="reference internal" href="guide.html#algorithm-and-variants"><span class="std std-ref">Algorithm and variants</span></a>.</p></li>
+<li><p><strong>Proximal blocks</strong>: linear equalities and inequalities, boxes,
+second-order, semidefinite, exponential, and power cones, the l1, l2, and
+group l2 norms, least squares, the pinball and logistic losses, and
+separable piecewise-linear functions.</p></li>
+<li><p><strong>CVXPY</strong>: after <code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">ocs.cvxpy_mf</span></code>, <code class="docutils literal notranslate"><span class="pre">problem.solve(method=&quot;OCS&quot;)</span></code>
+solves a CVXPY problem with OCS, without forming its constraint matrix
+and without changing CVXPY, see <a class="reference internal" href="guide.html#cvxpy"><span class="std std-ref">CVXPY</span></a>.</p></li>
+<li><p><strong>Free and open source</strong>: distributed under the
+<a class="reference external" href="https://github.com/cvxgrp/ocs/blob/main/LICENSE">Apache 2.0 license</a>.</p></li>
+</ul>
+</section>
+<section id="development">
+<h1>Development<a class="headerlink" href="#development" title="Link to this heading"></a></h1>
+<p>OCS is written by Miria Feng and Stephen Boyd.
+Bug reports and questions are welcome on the
+<a class="reference external" href="https://github.com/cvxgrp/ocs/issues">GitHub issue tracker</a>, see
+<a class="reference internal" href="help/index.html"><span class="doc">help</span></a>.</p>
+</section>
+<section id="citing">
+<h1>Citing<a class="headerlink" href="#citing" title="Link to this heading"></a></h1>
+<p>A paper describing OCS, by Miria Feng and Stephen Boyd, is in preparation,
+see <a class="reference internal" href="citing/index.html"><span class="doc">citing</span></a>.</p>
+<div class="toctree-wrapper compound">
+</div>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="install/index.html" class="btn btn-neutral float-right" title="Install" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2026, Miria Feng and Stephen Boyd.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

@@ -1,0 +1,237 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="./">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prepared quadratic transport &mdash; OCS</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="_static/css/ocs_theme.css?v=f23c3829" />
+
+  
+    <link rel="shortcut icon" href="_static/favicon.ico"/>
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=9f76a604"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+      <script>window.MathJax = {"output": {"linebreaks": {"inline": false}}, "options": {"processHtmlClass": "tex2jax_process|mathjax_process|math|output_area"}}</script>
+      <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
+    <script src="_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="Help" href="help/index.html" />
+    <link rel="prev" title="OCS guide" href="guide.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="index.html">
+            
+              <img src="_static/ocs_wordmark.svg" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="install/index.html">Install</a></li>
+<li class="toctree-l1"><a class="reference internal" href="examples/index.html">Examples</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guide.html">User guide</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Prepared quadratic transport</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#batches">Batches</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="help/index.html">Help</a></li>
+<li class="toctree-l1"><a class="reference internal" href="citing/index.html">Citing</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="index.html">OCS</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Prepared quadratic transport</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="_sources/quadratic_transport.md.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section class="tex2jax_ignore mathjax_ignore" id="prepared-quadratic-transport">
+<h1>Prepared quadratic transport<a class="headerlink" href="#prepared-quadratic-transport" title="Link to this heading"></a></h1>
+<p><code class="docutils literal notranslate"><span class="pre">ocs.transport.PreparedQuadraticOT</span></code> is an opt-in NVIDIA GPU solver for</p>
+<div class="math notranslate nohighlight">
+\[\min_{X\geq0,\ X\mathbf1=p,\ X^T\mathbf1=q}
+\langle C,X\rangle+\frac{\mu}{2}\|X\|_F^2.\]</div>
+<p>It uses strongly convex Chambolle–Pock and a fused Pallas update. Its starting
+potentials solve the equality-constrained problem without the sign constraint,
+<code class="docutils literal notranslate"><span class="pre">K</span> <span class="pre">K^T</span> <span class="pre">y</span> <span class="pre">=</span> <span class="pre">-(K</span> <span class="pre">C</span> <span class="pre">+</span> <span class="pre">mu</span> <span class="pre">(p,</span> <span class="pre">q))</span></code> for the marginal operator <code class="docutils literal notranslate"><span class="pre">K</span> <span class="pre">X</span> <span class="pre">=</span> <span class="pre">(X</span> <span class="pre">1,</span> <span class="pre">X^T</span> <span class="pre">1)</span></code>, by
+conjugate gradients through the operator’s forward and adjoint products. It does not call a competing OT solver or change the
+general OCS modeling interface. It requires dense square cost and plan storage;
+there is no capacity-wedge or full-matrix-equilibration claim for this path.</p>
+<p>Install GPU JAX 0.11.1 for your CUDA installation and <code class="docutils literal notranslate"><span class="pre">ocsolver[transport]</span></code>.
+The transport extra pins JAX 0.11.1 and CuPy CUDA 12.x 13.6.0. A compatible
+NVIDIA driver and CUDA 12 runtime remain system requirements for CuPy. The
+tested B200 configuration uses JAX CUDA 13 alongside CUDA 12.8 for CuPy.
+Plain <code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">ocs.transport</span></code> does not import CuPy or allocate GPU storage.</p>
+<p>On an RTX 5090 reporting CUDA compute capability 12.0, construction supplies
+the device metadata missing from JAX 0.11.1’s Pallas/Triton registry. No external
+shim is required. This compatibility handling is limited to that device and
+pinned JAX version; it preserves existing registry entries and does not infer
+support for other unknown GPUs. Optimization and assessment are unchanged.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">ocs.transport</span><span class="w"> </span><span class="kn">import</span> <span class="n">PreparedQuadraticOT</span>
+
+<span class="n">n</span> <span class="o">=</span> <span class="mi">256</span>
+<span class="n">points</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">7</span><span class="p">)</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">size</span><span class="o">=</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+<span class="n">C</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">((</span><span class="n">points</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">-</span> <span class="n">points</span><span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="p">:])</span> <span class="o">**</span> <span class="mi">2</span><span class="p">,</span> <span class="n">axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">C</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ascontiguousarray</span><span class="p">(</span><span class="n">C</span> <span class="o">/</span> <span class="n">C</span><span class="o">.</span><span class="n">max</span><span class="p">(),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+<span class="n">p</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">n</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+<span class="k">with</span> <span class="n">PreparedQuadraticOT</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">regularization</span><span class="o">=</span><span class="mi">2</span><span class="o">*</span><span class="n">n</span><span class="o">*</span><span class="mf">.01</span><span class="p">,</span> <span class="n">return_capacity</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="k">as</span> <span class="n">solver</span><span class="p">:</span>
+    <span class="n">result</span> <span class="o">=</span> <span class="n">solver</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">C</span><span class="p">,</span> <span class="n">p</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">copy</span><span class="p">())</span>
+<span class="k">assert</span> <span class="n">result</span><span class="o">.</span><span class="n">solved</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">report</span><span class="p">[</span><span class="s1">'relative_width'</span><span class="p">],</span> <span class="n">result</span><span class="o">.</span><span class="n">statistics</span><span class="p">[</span><span class="s1">'complete_warm_s'</span><span class="p">])</span>
+<span class="n">X</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">plan</span>  <span class="c1"># remains valid after the prepared solver closes</span>
+</pre></div>
+</div>
+<p>Inputs must be C-contiguous float32 NumPy arrays with finite, nonnegative
+entries. Marginal totals must be positive and exactly equal when summed in
+float64. No normalization or cost/regularization rescaling is performed.
+The scalar regularization is represented in float32. Callers must leave inputs
+unchanged for the duration of a call. One session handles calls serially.
+Sessions cannot be copied or serialized; construct a new session instead.</p>
+<p>Construction compiles dummy-shaped operations and allocates workspace plus
+one to three distinct pinned host output slots. Each solve starts from a fresh
+zero primal and centering derived from the current input. No prior solution is
+reused. An admitted call consumes a slot even if it fails; allocate a new
+session after exhaustion. <code class="docutils literal notranslate"><span class="pre">close()</span></code> releases internal references and preserves
+all previously issued output arrays. Outputs are initially read-only NumPy
+arrays, not a tamper-proof security boundary. Reports and statistics are immutable.</p>
+<p>By default (<code class="docutils literal notranslate"><span class="pre">accuracy=None</span></code>, the criterion <code class="docutils literal notranslate"><span class="pre">&quot;relative_residuals&quot;</span></code> since 0.3.9)
+a return is accepted when the relative primal and dual residuals of the
+stopping criterion are at most <strong>1e-3</strong>. With <code class="docutils literal notranslate"><span class="pre">accuracy=&quot;marginal_bracket&quot;</span></code>,
+every accepted return instead passes relative marginal, nonnegativity and
+objective bracket tests at <strong>1e-3</strong>. Optimization uses float32; assessment uses
+numerical float64, not rigorous interval bounds. For the bracket test, the upper objective is evaluated on a
+feasible rounding of the raw plan; the raw returned plan must itself pass the
+marginal and nonnegativity tolerances. Maximizing potentials <code class="docutils literal notranslate"><span class="pre">u,</span> <span class="pre">v</span></code> give lower</p>
+<div class="math notranslate nohighlight">
+\[p^Tu+q^Tv-\frac{1}{2\mu}\|[u\mathbf1^T+\mathbf1v^T-C]_+\|_F^2.\]</div>
+<p>Screening occurs every 100 updates and at the final cap. The default cap is
+20,000 updates. A complete check alone awards accuracy. Failure raises
+<code class="docutils literal notranslate"><span class="pre">OTConvergenceError</span></code> with its last report; it does not return a solved result.
+Invalid input, nonfinite arithmetic and concurrent use also fail explicitly.</p>
+<p>For warm benchmarking, time the whole <code class="docutils literal notranslate"><span class="pre">solve</span></code> call with current host inputs.
+Charge staging, validation, transfers, fresh initialization, optimization,
+all checks and complete host returns. Record construction separately: it pays
+compilation, workspace and all output allocations. File loading, post-return
+independent validation and publication are separate costs. This contract is
+for a finite set of prepared outputs, not unlimited output storage or cold-start
+performance. Experimental source timings do not replace installed-wheel results.</p>
+<section id="batches">
+<h2>Batches<a class="headerlink" href="#batches" title="Link to this heading"></a></h2>
+<p>Prepare the same public solver with a fixed <code class="docutils literal notranslate"><span class="pre">batch_size</span></code>, then use the same
+<code class="docutils literal notranslate"><span class="pre">solve_many_results(data)</span></code> naming as compiled OCS families:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">b</span> <span class="o">=</span> <span class="mi">16</span>
+<span class="k">with</span> <span class="n">PreparedQuadraticOT</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">regularization</span><span class="o">=</span><span class="mi">2</span><span class="o">*</span><span class="n">n</span><span class="o">*</span><span class="mf">.01</span><span class="p">,</span>
+                        <span class="n">batch_size</span><span class="o">=</span><span class="n">b</span><span class="p">,</span> <span class="n">return_capacity</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="k">as</span> <span class="n">solver</span><span class="p">:</span>
+    <span class="n">rows</span> <span class="o">=</span> <span class="n">solver</span><span class="o">.</span><span class="n">solve_many_results</span><span class="p">({</span>
+        <span class="s1">'cost'</span><span class="p">:</span> <span class="p">[</span><span class="n">C</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">b</span><span class="p">)],</span>
+        <span class="s1">'p'</span><span class="p">:</span> <span class="p">[</span><span class="n">p</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">b</span><span class="p">)],</span>
+        <span class="s1">'q'</span><span class="p">:</span> <span class="p">[</span><span class="n">p</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">b</span><span class="p">)],</span>
+    <span class="p">})</span>
+<span class="k">assert</span> <span class="nb">all</span><span class="p">(</span><span class="n">row</span><span class="o">.</span><span class="n">solved</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">rows</span><span class="p">)</span>
+<span class="n">plans</span> <span class="o">=</span> <span class="p">[</span><span class="n">row</span><span class="o">.</span><span class="n">plan</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">rows</span><span class="p">]</span>
+</pre></div>
+</div>
+<p>Each field accepts either a stacked C-contiguous float32 array with a leading
+batch dimension or a list/tuple of individually contiguous arrays. A sequence
+avoids a separate dense packing copy before the call. Each problem may have its
+own costs and marginals; shape and regularization are shared. <code class="docutils literal notranslate"><span class="pre">return_capacity</span></code>
+counts whole batches, so one slot owns B independent, initially read-only plans
+and their potentials. Repeated calls start fresh and use distinct output storage.
+Each result remains valid after subsequent calls and session closure. Calls on
+one session are serial; vectorization runs the problems within a call together.</p>
+<p>This path uses JAX <code class="docutils literal notranslate"><span class="pre">vmap</span></code> over the same fused OT updates and complete numerical
+assessment. All lanes advance in lockstep. A screen triggers assessment when
+all lanes are eligible, or at the exact iteration cap. Only a complete passing
+report for <strong>every current lane</strong> ends the batch early. An easier lane can do
+extra iterations while others finish. Returned arrays and reports always refer
+to the final common endpoint; no earlier report is reused to accept a later
+point. At the cap, the method returns each actual result with <code class="docutils literal notranslate"><span class="pre">solved</span></code> and
+<code class="docutils literal notranslate"><span class="pre">statistics['termination']</span></code> (<code class="docutils literal notranslate"><span class="pre">criterion_met</span></code> or <code class="docutils literal notranslate"><span class="pre">iteration_limit</span></code>). Check each
+row; a batch containing a miss is not an all-success result. Invalid input or
+nonfinite/invalid arithmetic refuses the whole call and never awards success.</p>
+<p>The existing general <code class="docutils literal notranslate"><span class="pre">compiled.solve_many_results</span></code> controller is unchanged:
+it preserves each lane’s individual stopping pair. The specialized OT lockstep
+controller avoids dense lane-selection copies and amortizes launch/check costs.
+It is an explicit specialization, not automatic dispatch from an arbitrary
+compiled cone problem. The scalar OT method continues to raise
+<code class="docutils literal notranslate"><span class="pre">OTConvergenceError</span></code> on a miss; the batch method returns per-lane outcomes.</p>
+<p>Time the complete <code class="docutils literal notranslate"><span class="pre">solve_many_results</span></code> call for warm batch throughput. All
+staging, initialization, work on easy lanes, assessment, and full host outputs
+are included. Preparation and its B-times output allocation must be reported
+separately. Batched execution uses more GPU memory and is not automatically
+faster for all problem sizes or batch sizes. The measured QDROT comparison uses
+the authors’ serial interface on the same GPU, not a bespoke batched QDROT kernel.</p>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="guide.html" class="btn btn-neutral float-left" title="OCS guide" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="help/index.html" class="btn btn-neutral float-right" title="Help" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2026, Miria Feng and Stephen Boyd.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

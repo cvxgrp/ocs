@@ -1,0 +1,464 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="./">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OCS guide &mdash; OCS</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+      <link rel="stylesheet" type="text/css" href="_static/css/ocs_theme.css?v=f23c3829" />
+
+  
+    <link rel="shortcut icon" href="_static/favicon.ico"/>
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=9f76a604"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="Prepared quadratic transport" href="quadratic_transport.html" />
+    <link rel="prev" title="Examples" href="examples/index.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="index.html">
+            
+              <img src="_static/ocs_wordmark.svg" class="logo" alt="Logo"/>
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="install/index.html">Install</a></li>
+<li class="toctree-l1"><a class="reference internal" href="examples/index.html">Examples</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">User guide</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#example-bounded-least-squares">Example: bounded least squares</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#algorithm-and-variants">Algorithm and variants</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#batches">Batches</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#operators">Operators</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#proximal-blocks">Proximal blocks</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#accuracy">Accuracy</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#scaling">Scaling</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#interfaces">Interfaces</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#cvxpy">CVXPY</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="quadratic_transport.html">Prepared quadratic transport</a></li>
+<li class="toctree-l1"><a class="reference internal" href="help/index.html">Help</a></li>
+<li class="toctree-l1"><a class="reference internal" href="citing/index.html">Citing</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="index.html">OCS</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">OCS guide</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="_sources/guide.md.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section class="tex2jax_ignore mathjax_ignore" id="ocs-guide">
+<h1>OCS guide<a class="headerlink" href="#ocs-guide" title="Link to this heading"></a></h1>
+<p>This guide goes beyond the hello world: a second example, the variants of the
+algorithm, batches, the built-in operators, the proximal blocks, the stopping
+tests in full, the scaling, and the interfaces. The installation and the
+hello world are on the Install and Examples pages of the documentation
+(docs/src), and the README has the project structure.</p>
+<section id="example-bounded-least-squares">
+<h2>Example: bounded least squares<a class="headerlink" href="#example-bounded-least-squares" title="Link to this heading"></a></h2>
+<p>The following code solves a least-squares problem in which the variable is
+constrained by lower and upper bounds.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">ocs</span>
+
+<span class="c1"># Problem data.</span>
+<span class="n">m</span><span class="p">,</span> <span class="n">n</span> <span class="o">=</span> <span class="mi">30</span><span class="p">,</span> <span class="mi">20</span>
+<span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">seed</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">A</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">randn</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="n">n</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+<span class="n">b</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">randn</span><span class="p">(</span><span class="n">m</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+
+<span class="c1"># The operator, given only as a function that computes A @ v.</span>
+<span class="n">K</span> <span class="o">=</span> <span class="n">ocs</span><span class="o">.</span><span class="n">LinearOperator</span><span class="o">.</span><span class="n">from_forward</span><span class="p">(</span><span class="k">lambda</span> <span class="n">v</span><span class="p">:</span> <span class="n">A</span> <span class="o">@</span> <span class="n">v</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="n">n</span><span class="p">,</span> <span class="n">m</span><span class="o">=</span><span class="n">m</span><span class="p">)</span>
+
+<span class="c1"># Construct the problem family: minimize (1/2)||Kx - b||_2^2 subject to 0 &lt;= x &lt;= 1.</span>
+<span class="n">x</span> <span class="o">=</span> <span class="n">ocs</span><span class="o">.</span><span class="n">Variable</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+<span class="n">family</span> <span class="o">=</span> <span class="n">ocs</span><span class="o">.</span><span class="n">minimize</span><span class="p">([</span><span class="n">ocs</span><span class="o">.</span><span class="n">box</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">),</span> <span class="n">ocs</span><span class="o">.</span><span class="n">least_squares</span><span class="p">(</span><span class="n">K</span> <span class="o">@</span> <span class="n">x</span> <span class="o">-</span> <span class="n">ocs</span><span class="o">.</span><span class="n">Parameter</span><span class="p">(</span><span class="s2">"b"</span><span class="p">))])</span>
+
+<span class="c1"># Compile once, then solve an instance.</span>
+<span class="n">compiled</span> <span class="o">=</span> <span class="n">family</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">tol</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">)</span>
+<span class="n">sol</span> <span class="o">=</span> <span class="n">compiled</span><span class="o">.</span><span class="n">solve_instance</span><span class="p">({</span><span class="s2">"b"</span><span class="p">:</span> <span class="n">b</span><span class="p">})</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">sol</span><span class="o">.</span><span class="n">status</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">sol</span><span class="o">.</span><span class="n">x</span><span class="p">)</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">from_forward</span></code> builds the adjoint of a JAX-linear function by automatic
+differentiation. A subclass of <code class="docutils literal notranslate"><span class="pre">ocs.LinearOperator</span></code> can instead supply
+<code class="docutils literal notranslate"><span class="pre">matvec</span></code> and <code class="docutils literal notranslate"><span class="pre">rmatvec</span></code> directly.</p>
+</section>
+<section id="algorithm-and-variants">
+<h2>Algorithm and variants<a class="headerlink" href="#algorithm-and-variants" title="Link to this heading"></a></h2>
+<p>The default algorithm is plain PDHG, with steps set by the equilibration. A variant is selected when compiling:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">compiled</span> <span class="o">=</span> <span class="n">family</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">tol</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">)</span>                       <span class="c1"># plain PDHG, the default</span>
+<span class="n">compiled</span> <span class="o">=</span> <span class="n">family</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">tol</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">,</span> <span class="n">variant</span><span class="o">=</span><span class="s2">"halpern"</span><span class="p">)</span>    <span class="c1"># PDHG with Halpern steps and restarts</span>
+<span class="n">compiled</span> <span class="o">=</span> <span class="n">family</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">tol</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">,</span> <span class="n">variant</span><span class="o">=</span><span class="s2">"pdhg_admm"</span><span class="p">)</span>  <span class="c1"># PDHG followed by ADMM</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">variant=&quot;halpern&quot;</span></code> averages each step with the start of a round of iterations and starts each round from the
+averages of the previous one. On the largest imaging problems it needs fewer iterations than plain PDHG.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">variant=&quot;pdhg_admm&quot;</span></code> runs PDHG for <code class="docutils literal notranslate"><span class="pre">admm_start</span></code> iterations (default 3100) and then ADMM with parameter <code class="docutils literal notranslate"><span class="pre">admm_rho</span></code>
+(default 0.1) from the point and duals PDHG reached. The least-squares terms stay in the x-update, a linear
+system solved by the conjugate gradient method from operator products, and every other term is split. It suits a
+least-squares term combined with a term that couples many entries of <code class="docutils literal notranslate"><span class="pre">x</span></code>, such as total variation.</p></li>
+<li><p>The streaming variant keeps the dual variable and the product temporaries in host memory and passes them through
+the device in slices. In this release it is available for the Fourier and total-variation imaging model, as
+<code class="docutils literal notranslate"><span class="pre">ocs.variants.StreamingImaging</span></code>, and <code class="docutils literal notranslate"><span class="pre">variant=&quot;streaming&quot;</span></code> on another family raises an error.
+Its <code class="docutils literal notranslate"><span class="pre">solve</span></code> starts from zero, or from a supplied primal <code class="docutils literal notranslate"><span class="pre">x0</span></code> (a finite real vector of the volume’s entries,
+used with zero duals), which is how the billion-voxel solve of the paper starts from a measurement-derived point.</p></li>
+</ul>
+<p>Every variant accepts a point only by the stopping test of <a class="reference internal" href="#accuracy">Accuracy</a>.</p>
+</section>
+<section id="batches">
+<h2>Batches<a class="headerlink" href="#batches" title="Link to this heading"></a></h2>
+<p>A compiled family also solves a batch of instances in one GPU call,
+<code class="docutils literal notranslate"><span class="pre">compiled.solve_many_results(data)</span></code>, where each row of the data is one
+instance. Each returned <code class="docutils literal notranslate"><span class="pre">Solution</span></code> is held to the same test as
+<code class="docutils literal notranslate"><span class="pre">solve_instance</span></code>.</p>
+<p>For repeated dense quadratic optimal transport, a specialized solver is
+described in <a class="reference internal" href="quadratic_transport.html"><span class="std std-doc">quadratic_transport.md</span></a>.</p>
+</section>
+<section id="operators">
+<h2>Operators<a class="headerlink" href="#operators" title="Link to this heading"></a></h2>
+<p>Built-in operators include the subsampled Fourier transform (<code class="docutils literal notranslate"><span class="pre">FFTMask</span></code>), the
+discrete cosine and Haar wavelet transforms (<code class="docutils literal notranslate"><span class="pre">DCTOperator</span></code>, <code class="docutils literal notranslate"><span class="pre">HaarWavelet</span></code>),
+Gaussian blur (<code class="docutils literal notranslate"><span class="pre">GaussianBlur</span></code>), 2-D and 3-D discrete gradients (<code class="docutils literal notranslate"><span class="pre">Gradient2D</span></code>,
+<code class="docutils literal notranslate"><span class="pre">Gradient3D</span></code>), the row and column sums of optimal transport
+(<code class="docutils literal notranslate"><span class="pre">MarginalOperator</span></code>), Kronecker and Sylvester products (<code class="docutils literal notranslate"><span class="pre">Kronecker</span></code>,
+<code class="docutils literal notranslate"><span class="pre">Sylvester</span></code>), and multicommodity flow incidence (<code class="docutils literal notranslate"><span class="pre">MultiCommodityFlow</span></code>).
+Operators are composed with <code class="docutils literal notranslate"><span class="pre">&#64;</span></code>, <code class="docutils literal notranslate"><span class="pre">+</span></code>, and scalar multiplication.</p>
+</section>
+<section id="proximal-blocks">
+<h2>Proximal blocks<a class="headerlink" href="#proximal-blocks" title="Link to this heading"></a></h2>
+<p>Each term passed to <code class="docutils literal notranslate"><span class="pre">ocs.minimize</span></code> applies one block function to an affine
+expression <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">=</span> <span class="pre">K</span> <span class="pre">x</span> <span class="pre">+</span> <span class="pre">b</span></code>. The table gives the metric class the block declares
+(<code class="docutils literal notranslate"><span class="pre">scaling_class</span></code> in the code) and the most general metric its proximal
+operator accepts when one is declared with
+<code class="docutils literal notranslate"><span class="pre">compile(equilibrate=&quot;construct&quot;,</span> <span class="pre">metric_classes=...)</span></code> (see Scaling). The
+default equilibration uses a diagonal metric for a block whose class is
+diagonal or full, and a scalar metric for a scalar block.</p>
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Term</p></th>
+<th class="head"><p>Block function of <code class="docutils literal notranslate"><span class="pre">z</span></code></p></th>
+<th class="head"><p>Declared class</p></th>
+<th class="head"><p>Most general metric</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">equality(e)</span></code></p></td>
+<td><p>indicator of <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">=</span> <span class="pre">0</span></code></p></td>
+<td><p>diagonal</p></td>
+<td><p>diagonal</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">nonneg(e)</span></code></p></td>
+<td><p>indicator of <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">&gt;=</span> <span class="pre">0</span></code></p></td>
+<td><p>diagonal</p></td>
+<td><p>diagonal</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">box(e,</span> <span class="pre">lo,</span> <span class="pre">hi)</span></code></p></td>
+<td><p>indicator of <code class="docutils literal notranslate"><span class="pre">lo</span> <span class="pre">&lt;=</span> <span class="pre">z</span> <span class="pre">&lt;=</span> <span class="pre">hi</span></code></p></td>
+<td><p>diagonal</p></td>
+<td><p>diagonal</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">l1(e,</span> <span class="pre">lam)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">lam</span> <span class="pre">||z||_1</span></code></p></td>
+<td><p>diagonal</p></td>
+<td><p>diagonal</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">least_squares(e)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">(1/2)</span> <span class="pre">||z||_2^2</span></code></p></td>
+<td><p>full</p></td>
+<td><p>full</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">l2(e,</span> <span class="pre">lam)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">lam</span> <span class="pre">||z||_2</span></code></p></td>
+<td><p>scalar</p></td>
+<td><p>full</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">group_l2(e,</span> <span class="pre">lam,</span> <span class="pre">group_size)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">lam</span> <span class="pre">sum_g</span> <span class="pre">||z_g||_2</span></code></p></td>
+<td><p>scalar</p></td>
+<td><p>full, one shape shared by the groups</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">pinball(e,</span> <span class="pre">tau)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">sum_i</span> <span class="pre">max(tau</span> <span class="pre">z_i,</span> <span class="pre">(tau</span> <span class="pre">-</span> <span class="pre">1)</span> <span class="pre">z_i)</span></code></p></td>
+<td><p>diagonal</p></td>
+<td><p>diagonal</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">logistic(e)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">sum_i</span> <span class="pre">log(1</span> <span class="pre">+</span> <span class="pre">exp(z_i))</span></code></p></td>
+<td><p>diagonal</p></td>
+<td><p>diagonal</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">pwl(e,</span> <span class="pre">...)</span></code></p></td>
+<td><p>separable convex piecewise-linear</p></td>
+<td><p>diagonal</p></td>
+<td><p>diagonal</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">soc(e)</span></code></p></td>
+<td><p>indicator of <code class="docutils literal notranslate"><span class="pre">||w||_2</span> <span class="pre">&lt;=</span> <span class="pre">s</span></code>, where <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">=</span> <span class="pre">(s,</span> <span class="pre">w)</span></code></p></td>
+<td><p>scalar</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">spatial_full</span></code> (one term) or <code class="docutils literal notranslate"><span class="pre">automorphism</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">psd(e,</span> <span class="pre">k)</span></code></p></td>
+<td><p>indicator of <code class="docutils literal notranslate"><span class="pre">z</span></code>, as a <code class="docutils literal notranslate"><span class="pre">k</span> <span class="pre">x</span> <span class="pre">k</span></code> matrix, being PSD</p></td>
+<td><p>scalar</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">automorphism</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">exp_cone(e)</span></code>, <code class="docutils literal notranslate"><span class="pre">pow_cone(e)</span></code></p></td>
+<td><p>exponential and power cones</p></td>
+<td><p>scalar</p></td>
+<td><p>scalar</p></td>
+</tr>
+</tbody>
+</table>
+<p>Each block is also a <code class="docutils literal notranslate"><span class="pre">ProxBlock</span></code> object, such as <code class="docutils literal notranslate"><span class="pre">ocs.NonNeg()</span></code>, whose method
+<code class="docutils literal notranslate"><span class="pre">with_linear_quadratic(d,</span> <span class="pre">e)</span></code> returns the block
+<code class="docutils literal notranslate"><span class="pre">f(z)</span> <span class="pre">+</span> <span class="pre">d^T</span> <span class="pre">z</span> <span class="pre">+</span> <span class="pre">(1/2)</span> <span class="pre">z^T</span> <span class="pre">diag(e)</span> <span class="pre">z</span></code>, with its proximal operator evaluated
+from that of <code class="docutils literal notranslate"><span class="pre">f</span></code>. Exponential and power cone support is experimental.</p>
+</section>
+<section id="accuracy">
+<h2>Accuracy<a class="headerlink" href="#accuracy" title="Link to this heading"></a></h2>
+<p>OCS has one default stopping test and two options. On the default path,
+compiling a family and solving it with the residual test reach every
+operator <code class="docutils literal notranslate"><span class="pre">K</span></code> only through its forward and adjoint products. No array of an
+operator is read, and neither is its class or any fact it declares about
+itself, apart from the program cache described below: the first identity term without an offset is the primal term and
+every other term is a dual term, and the scaling is the stochastic
+matrix-free equilibration, from products. The scaling options
+<code class="docutils literal notranslate"><span class="pre">equilibrate=&quot;ras&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">metric_classes={i:</span> <span class="pre">&quot;spatial_full&quot;}</span></code> estimate what
+they need from random sign probes through the same products, and the
+variants take their steps from power estimates of the operator norm.
+<code class="docutils literal notranslate"><span class="pre">refine=&quot;auto&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">equilibrate=&quot;construct&quot;</span></code> use products only as well. The
+refinement estimates its Jacobi preconditioner from random sign probes and
+projects its Newton right side through a least-squares solve on products,
+and the constructed metric is built from products on every family, also
+when every operator declares itself well conditioned. The specialized
+transport solver computes its starting potentials by conjugate gradients
+through the marginal operator’s products.</p>
+<p>One mechanism looks at an operator object without entering the
+arithmetic. The scaling’s compiled program is cached, and for the shipped
+operator classes the cache key records the operator’s class and fields
+(array identities, shapes, dtypes and scalar values, never array entries),
+so that a program compiled for one operator is not reused after that
+operator changes. An operator given only as functions skips the cache. The
+iterates are the same either way.</p>
+<p>The certified gap is evaluated under <code class="docutils literal notranslate"><span class="pre">accuracy=&quot;objective_gap&quot;</span></code>, by
+<code class="docutils literal notranslate"><span class="pre">certificate()</span></code>, <code class="docutils literal notranslate"><span class="pre">objective_bound()</span></code>, <code class="docutils literal notranslate"><span class="pre">validate()</span></code> and <code class="docutils literal notranslate"><span class="pre">report_text()</span></code>, by a
+solve given an anchor that moves the point, and at every check of
+<code class="docutils literal notranslate"><span class="pre">variant=&quot;pdhg_admm&quot;</span></code>. Its rounding guard uses products only. When the
+primal term is <code class="docutils literal notranslate"><span class="pre">NonNeg</span></code> or <code class="docutils literal notranslate"><span class="pre">L1</span></code>, the coupling of every dual witness is
+decided in float32 and again on each operator’s own adjoint, applied in
+float64 to the same witness, whatever the operator’s class. An operator
+whose adjoint does not return float64 contributes its float32 product. Of
+the dual routes, <code class="docutils literal notranslate"><span class="pre">&quot;shift&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">&quot;ridge&quot;</span></code> use products only (the ridge is a
+<code class="docutils literal notranslate"><span class="pre">SumSquares</span></code> term through <code class="docutils literal notranslate"><span class="pre">ocs.Identity</span></code>, and its scale is read from the
+block). Two parts of the certified gap use an operator’s structure: the
+<code class="docutils literal notranslate"><span class="pre">&quot;packing&quot;</span></code> route reads the resource matrix and the dimensions of <code class="docutils literal notranslate"><span class="pre">BinPack</span></code>,
+and the no-DC imaging family’s equality-projected witness uses the
+operators’ known structure, including a Fourier-symbol preconditioner.
+Whether these routes and the ridge route apply is decided when the
+certified gap is first evaluated, never by the compile and solve.</p>
+<p>Other options that read more than products: <code class="docutils literal notranslate"><span class="pre">operator_norm=&quot;bound&quot;</span></code> takes
+its steps from a norm bound each operator declares about itself, and
+<code class="docutils literal notranslate"><span class="pre">iteration_kernel=ocs.experimental.flow_step</span></code> applies the flow incidence
+through its sparse nonzeros (a sparse product, the incidence is never
+formed) and takes its ridge only as the identity term
+<code class="docutils literal notranslate"><span class="pre">ocs.ir.Term(ocs.Identity(n),</span> <span class="pre">ocs.SumSquares().scaled(mu))</span></code>. The transport
+interface’s <code class="docutils literal notranslate"><span class="pre">accuracy=&quot;marginal_bracket&quot;</span></code> rounds the plan onto the
+transport polytope with row and column scalings, which uses the marginal
+operator’s known structure. The hybrid imaging variants
+(<code class="docutils literal notranslate"><span class="pre">ocs.variants.ProductCGHybrid</span></code>) use the imaging operators’ Fourier
+structure. The validation harness <code class="docutils literal notranslate"><span class="pre">ocs.cvxpy_harness</span></code> forms the matrix. The
+options differ otherwise only in
+what they need from the block functions.</p>
+<p><strong>Default: the residual test.</strong> At the returned point <code class="docutils literal notranslate"><span class="pre">x</span></code> and dual <code class="docutils literal notranslate"><span class="pre">y</span></code>, one
+proximal evaluation per block, at a step set by the point and the data, gives
+an exact subgradient pair <code class="docutils literal notranslate"><span class="pre">(zbar,</span> <span class="pre">ybar)</span></code> with <code class="docutils literal notranslate"><span class="pre">ybar</span></code> in the subdifferential of
+<code class="docutils literal notranslate"><span class="pre">f</span></code> at <code class="docutils literal notranslate"><span class="pre">zbar</span></code>. The point is accepted when the primal residual
+<code class="docutils literal notranslate"><span class="pre">r_p</span> <span class="pre">=</span> <span class="pre">K</span> <span class="pre">x</span> <span class="pre">+</span> <span class="pre">b</span> <span class="pre">-</span> <span class="pre">zbar</span></code> and the dual residual <code class="docutils literal notranslate"><span class="pre">r_d</span> <span class="pre">=</span> <span class="pre">K^T</span> <span class="pre">ybar</span></code> satisfy</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="o">||</span><span class="n">r_p</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">||</span><span class="n">_2</span> <span class="o">&lt;=</span> <span class="n">tol</span> <span class="o">*</span> <span class="nb">max</span><span class="p">(</span><span class="o">||</span><span class="n">K_i</span> <span class="n">x</span><span class="o">||</span><span class="n">_2</span><span class="p">,</span> <span class="o">||</span><span class="n">b_i</span><span class="o">||</span><span class="n">_2</span><span class="p">)</span>   <span class="k">for</span> <span class="n">every</span> <span class="n">block</span> <span class="n">i</span><span class="p">,</span>
+<span class="o">||</span><span class="n">r_d</span><span class="o">||</span><span class="n">_2</span>    <span class="o">&lt;=</span> <span class="n">tol</span> <span class="o">*</span> <span class="n">max_i</span> <span class="o">||</span><span class="n">K_i</span><span class="o">^</span><span class="n">T</span> <span class="n">ybar_i</span><span class="o">||</span><span class="n">_2</span><span class="o">.</span>
+</pre></div>
+</div>
+<p>It needs only the operator products and the proximal operators of the
+blocks. The test depends on the returned pair and the data alone, so two
+algorithms that return the same pair get the same verdict, and it does not
+change when the blocks and the objective are rescaled. It bounds the
+residuals of the optimality conditions, not the objective error.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">compiled</span> <span class="o">=</span> <span class="n">family</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">tol</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">)</span>
+<span class="n">sol</span> <span class="o">=</span> <span class="n">compiled</span><span class="o">.</span><span class="n">solve_instance</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+</pre></div>
+</div>
+<p><strong>Option: the certified gap.</strong> A dual feasible point <code class="docutils literal notranslate"><span class="pre">y</span></code> gives a lower bound
+<code class="docutils literal notranslate"><span class="pre">D(y)</span></code> on the optimal value. The certified gap accepts <code class="docutils literal notranslate"><span class="pre">x</span></code> when its relative
+primal infeasibility is at most <code class="docutils literal notranslate"><span class="pre">tol</span></code> and</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="o">|</span><span class="n">J</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">-</span> <span class="n">D</span><span class="p">(</span><span class="n">y</span><span class="p">)</span><span class="o">|</span> <span class="o">&lt;=</span> <span class="n">tol</span> <span class="o">*</span> <span class="nb">max</span><span class="p">(</span><span class="o">|</span><span class="n">J</span><span class="p">(</span><span class="n">x</span><span class="p">)</span><span class="o">|</span><span class="p">,</span> <span class="o">|</span><span class="n">D</span><span class="p">(</span><span class="n">y</span><span class="p">)</span><span class="o">|</span><span class="p">)</span><span class="o">.</span>
+</pre></div>
+</div>
+<p>Select it when compiling, to stop on it, or evaluate it at a returned pair:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">compiled</span> <span class="o">=</span> <span class="n">family</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">tol</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">,</span> <span class="n">accuracy</span><span class="o">=</span><span class="s2">"objective_gap"</span><span class="p">)</span>
+<span class="n">bound</span> <span class="o">=</span> <span class="n">compiled</span><span class="o">.</span><span class="n">objective_bound</span><span class="p">(</span><span class="n">sol</span><span class="o">.</span><span class="n">x</span><span class="p">,</span> <span class="n">sol</span><span class="o">.</span><span class="n">y</span><span class="p">,</span> <span class="n">data</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>It needs, for every block, the value, the conjugate value, and the test for
+membership in the conjugate’s domain, in addition to the proximal operator.</p>
+<p><strong>Option: an anchor.</strong> Given a strictly feasible point with a finite
+objective, a solve returns the mixture of the iterate and the anchor with the
+smallest anchor weight that makes the objective finite, found by bisection,
+and applies the residual test to that point. <code class="docutils literal notranslate"><span class="pre">sol.anchor_theta</span></code> is the
+weight.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">sol</span> <span class="o">=</span> <span class="n">compiled</span><span class="o">.</span><span class="n">solve_instance</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">anchor</span><span class="o">=</span><span class="n">x_feasible</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>It needs the values of the block functions in addition to their proximal
+operators.</p>
+<p><code class="docutils literal notranslate"><span class="pre">sol.status</span></code> is one of <code class="docutils literal notranslate"><span class="pre">solved</span></code>, <code class="docutils literal notranslate"><span class="pre">inaccurate</span></code>, <code class="docutils literal notranslate"><span class="pre">unverified</span></code>,
+<code class="docutils literal notranslate"><span class="pre">primal_infeasible</span></code>, <code class="docutils literal notranslate"><span class="pre">unbounded</span></code>, and <code class="docutils literal notranslate"><span class="pre">numerical_error</span></code>. The status <code class="docutils literal notranslate"><span class="pre">solved</span></code>
+means the selected test passed at the returned point, and
+<code class="docutils literal notranslate"><span class="pre">sol.accuracy_criterion</span></code> names it, <code class="docutils literal notranslate"><span class="pre">relative_residuals</span></code> or <code class="docutils literal notranslate"><span class="pre">objective_gap</span></code>.
+The status <code class="docutils literal notranslate"><span class="pre">inaccurate</span></code> means the test failed or the iteration limit came
+first, and <code class="docutils literal notranslate"><span class="pre">unverified</span></code> means the certified gap could not be decided, for
+example because no dual feasible point was found. The default tolerance is
+<code class="docutils literal notranslate"><span class="pre">tol=1e-3</span></code>, and the iterates are in single precision.</p>
+</section>
+<section id="scaling">
+<h2>Scaling<a class="headerlink" href="#scaling" title="Link to this heading"></a></h2>
+<p>By default, OCS equilibrates with the stochastic matrix-free method of Diamond
+and Boyd, from operator products alone. It uses a diagonal metric where a
+block supports one, and a scalar metric otherwise. A richer metric is chosen
+per term,</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">compiled</span> <span class="o">=</span> <span class="n">family</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">equilibrate</span><span class="o">=</span><span class="s2">"construct"</span><span class="p">,</span> <span class="n">metric_classes</span><span class="o">=</span><span class="p">{</span><span class="mi">0</span><span class="p">:</span> <span class="s2">"full"</span><span class="p">})</span>
+</pre></div>
+</div>
+<p>with classes <code class="docutils literal notranslate"><span class="pre">scalar</span></code>, <code class="docutils literal notranslate"><span class="pre">diagonal</span></code>, <code class="docutils literal notranslate"><span class="pre">full</span></code>, <code class="docutils literal notranslate"><span class="pre">spatial_full</span></code> (one second-order
+cone term), and <code class="docutils literal notranslate"><span class="pre">automorphism</span></code> (second-order and semidefinite cones). The key
+is the index of a dual term, counting the terms in order and skipping the term
+applied to <code class="docutils literal notranslate"><span class="pre">x</span></code> itself. A full metric shared by the groups of a term pays when
+the ill conditioning lies inside the groups, in the same rotation for every
+group, the gain in conditioning exceeds the extra cost of an iteration, and the
+operator is reused. It also pays on second-order cones of dimension 64 and
+above. It is slower on a single solve, because the construction is part of
+the first use.</p>
+</section>
+<section id="interfaces">
+<h2>Interfaces<a class="headerlink" href="#interfaces" title="Link to this heading"></a></h2>
+<p>The native interface is the one above: operators, proximal blocks, and <code class="docutils literal notranslate"><span class="pre">ocs.minimize</span></code>.</p>
+<section id="cvxpy">
+<h3>CVXPY<a class="headerlink" href="#cvxpy" title="Link to this heading"></a></h3>
+<p>Importing <code class="docutils literal notranslate"><span class="pre">ocs.cvxpy_mf</span></code> registers the solve method <code class="docutils literal notranslate"><span class="pre">&quot;OCS&quot;</span></code> with CVXPY, through
+CVXPY’s public <code class="docutils literal notranslate"><span class="pre">Problem.register_solve</span></code>, so a problem written in CVXPY is solved
+with OCS by <code class="docutils literal notranslate"><span class="pre">problem.solve(method=&quot;OCS&quot;)</span></code>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">cvxpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">cp</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">ocs.cvxpy_mf</span>
+
+<span class="n">x</span> <span class="o">=</span> <span class="n">cp</span><span class="o">.</span><span class="n">Variable</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">prob</span> <span class="o">=</span> <span class="n">cp</span><span class="o">.</span><span class="n">Problem</span><span class="p">(</span><span class="n">cp</span><span class="o">.</span><span class="n">Minimize</span><span class="p">(</span><span class="n">cp</span><span class="o">.</span><span class="n">sum_squares</span><span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="o">-</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">]))),</span> <span class="p">[</span><span class="n">x</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">])</span>
+<span class="n">prob</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">method</span><span class="o">=</span><span class="s2">"OCS"</span><span class="p">,</span> <span class="n">tol</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">prob</span><span class="o">.</span><span class="n">status</span><span class="p">,</span> <span class="n">x</span><span class="o">.</span><span class="n">value</span><span class="p">)</span>   <span class="c1"># optimal [0. 2. 3.]</span>
+</pre></div>
+</div>
+<p>CVXPY calls the method before it builds a solving chain. The method applies
+CVXPY’s own reductions up to cone lowering and passes the cone-lowered problem
+to OCS, so CVXPY’s matrix stuffing never runs and the constraint matrix is
+never formed. Each constraint’s expression tree becomes a forward and adjoint
+product. No CVXPY file is modified.</p>
+<p>The method writes back what <code class="docutils literal notranslate"><span class="pre">problem.solve()</span></code> writes back: the status, the
+value, the values of the variables, the dual values of the constraints, and
+<code class="docutils literal notranslate"><span class="pre">problem.solver_stats</span></code>. <code class="docutils literal notranslate"><span class="pre">problem.solution.attr</span></code> carries the OCS fields, such as
+<code class="docutils literal notranslate"><span class="pre">ocs_status</span></code> and <code class="docutils literal notranslate"><span class="pre">ocs_accuracy_criterion</span></code>. Keywords other than <code class="docutils literal notranslate"><span class="pre">verbose</span></code> and
+<code class="docutils literal notranslate"><span class="pre">warm_start</span></code> go to <code class="docutils literal notranslate"><span class="pre">compile</span></code>, for example <code class="docutils literal notranslate"><span class="pre">tol</span></code>, <code class="docutils literal notranslate"><span class="pre">accuracy</span></code>, and <code class="docutils literal notranslate"><span class="pre">max_blocks</span></code>.
+The compiled family is kept with the problem, so a later solve with the same
+keywords, after parameters change value, reuses it. A parameter that multiplies
+the variable inside a constraint changes the operator, and such a problem is
+compiled again on every solve with the current values of its parameters. For
+many instances of one family, <code class="docutils literal notranslate"><span class="pre">ocs.cvxpy_mf.compile_mf</span></code> returns the compiled
+family itself, for <code class="docutils literal notranslate"><span class="pre">solve_instance</span></code> and <code class="docutils literal notranslate"><span class="pre">solve_many</span></code>.</p>
+<p>The method handles zero, nonnegative, second-order, semidefinite, exponential,
+and power cones. It refuses the perspective atom on stock CVXPY, which
+canonicalizes a perspective through an auxiliary stuffed problem.</p>
+<p><code class="docutils literal notranslate"><span class="pre">ocs.cvxpy_harness</span></code> does form the matrix, and is used only to check small
+problems against a reference solver. Both CVXPY routes need the <code class="docutils literal notranslate"><span class="pre">validation</span></code>
+extra, <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">&quot;ocsolver[validation]&quot;</span></code>.</p>
+</section>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="examples/index.html" class="btn btn-neutral float-left" title="Examples" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="quadratic_transport.html" class="btn btn-neutral float-right" title="Prepared quadratic transport" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2026, Miria Feng and Stephen Boyd.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>
