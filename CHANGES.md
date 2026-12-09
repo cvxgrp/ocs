@@ -44,6 +44,14 @@
   it uses the imaging operators' structure. Its products attributes are `normal_products`, `F_products`,
   `FT_products`, `D_products` and `DT_products`. The two former public names still work and raise a
   `DeprecationWarning`. The former module names are gone.
+- 2026-12-09: the specialized transport solver (resident, streamed and batched) computes its starting potentials
+  from the marginal operator's products. They solve `K K^T y = -(K c + mu b)` by conjugate gradients from zero
+  (`ocs.transport._first_order.gram_start`), with the Gram product formed as an adjoint product followed by a
+  forward product in row chunks of at most 2^24 plan entries (`gram_rows`), so no plan-sized array is held. The
+  solve stops at a residual of 1e-5 relative to the first one or after 50 products. It replaces the closed-form
+  centering, which used the known eigenstructure of `K K^T`. The two starts differ by a multiple of the null
+  vector `(1, -1)`, so `K^T y`, and with it every plan iterate, is the same up to rounding
+  (tests/test_transport_products_start.py).
 
 ## 0.3.9 (2026-11-18)
 

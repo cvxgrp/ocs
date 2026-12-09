@@ -7,8 +7,10 @@ $$
 \langle C,X\rangle+\frac{\mu}{2}\|X\|_F^2.
 $$
 
-It uses strongly convex Chambolle–Pock, input-derived algebraic dual centering
-and a fused Pallas update. It does not call a competing OT solver or change the
+It uses strongly convex Chambolle–Pock and a fused Pallas update. Its starting
+potentials solve the equality-constrained problem without the sign constraint,
+`K K^T y = -(K C + mu (p, q))` for the marginal operator `K X = (X 1, X^T 1)`, by
+conjugate gradients through the operator's forward and adjoint products. It does not call a competing OT solver or change the
 general OCS modeling interface. It requires dense square cost and plan storage;
 there is no capacity-wedge or full-matrix-equilibration claim for this path.
 

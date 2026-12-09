@@ -90,8 +90,8 @@ for _needle, _src in (("un=u+sigma*(rb-p);vn=v+sigma*(cb-q)", _STEP_SRC),
                       ("theta=lax.rsqrt(1+2*mu*tau) if accelerated else jnp.float32(1)", _STEP_SRC),
                       ("return xn,un,vn,rn,cn,rn+theta*(rn-r),cn+theta*(cn-c),tau*theta,sigma/theta,k+1", _STEP_SRC),
                       ("row=jnp.sum(cost,axis=1);col=jnp.sum(cost,axis=0)", _INIT_SRC),
-                      ("offset=(jnp.sum(row)+mu*jnp.sum(p))/(2*jnp.float32(m)*jnp.float32(n))", _INIT_SRC),
-                      ("up=(row+mu*p)/n-offset;vp=(col+mu*q)/m-offset", _INIT_SRC),
+                      ("u,v,_=gram_start(row,col,p,q,mu,gram_rows(m,n))", _INIT_SRC),
+                      ("return (state[0],u,v,*state[3:])", _INIT_SRC),
                       ("marginal=jnp.sqrt((jnp.sum(r*r)+jnp.sum(c*c))/(jnp.sum(p*p)+jnp.sum(q*q)))", _SCREEN_SRC),
                       ("dual=-jnp.dot(p,u)-jnp.dot(q,v)-jnp.sum(vpos*vpos)/(2*mu)", _SCREEN_SRC)):
     if _needle not in _src:
@@ -163,12 +163,12 @@ def _init_block(cb, rowv, colp, i0, bidx):
 
 def _init_final(rowv, colp, p, q, mu, step_norm):
     m = rowv.shape[0]; n = colp.shape[1]
-    row = rowv; col = jnp.sum(colp, axis=0)
-    offset = (jnp.sum(row)+mu*jnp.sum(p))/(2*jnp.float32(m)*jnp.float32(n))
-    up = (row+mu*p)/n-offset; vp = (col+mu*q)/m-offset
+    row = rowv; col = jnp.sum(colp, axis=0)   # K c, accumulated block by block in _start
+    # K K^T y = -(K c + mu b) by conjugate gradients through the operator's products only
+    u, v, _ = _fo.gram_start(row, col, p, q, mu, _fo.gram_rows(m, n))
     # tau sigma ||K||^2 = 0.99, ||K|| the products-based estimate (_norm.step_norm)
     tau = jnp.float32(1)/jnp.float32(mu); sigma = jnp.float32(.99)*jnp.float32(mu)/jnp.square(jnp.float32(step_norm))
-    return (-up, -vp, jnp.zeros(m, f32), jnp.zeros(n, f32), jnp.zeros(m, f32), jnp.zeros(n, f32),
+    return (u, v, jnp.zeros(m, f32), jnp.zeros(n, f32), jnp.zeros(m, f32), jnp.zeros(n, f32),
             tau, sigma, jnp.int32(0))
 
 

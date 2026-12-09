@@ -149,12 +149,13 @@ def test_vmap_recurrence_matches_separate_scalar_segments(gpu):
     mu = np.float32(1.3)
     with PreparedQuadraticOT(65, regularization=mu, batch_size=3,
                              return_capacity=1, max_iterations=7) as s:
-        state = s._reset(s._state, c, p, q, mu)
+        nu = np.float32(s._step_norm)   # the products-based norm the batch steps use
+        state = s._reset(s._state, c, p, q, mu, nu)
         s._state = s._segment(state, c, p, q, mu, jnp.int32(7))
         actual = jax.device_get(s._state)
     segment = make_segment(True, 'pallas', True)
     for i in range(3):
-        state = centered_initial_state(c[i], p[i], q[i], mu)
+        state = centered_initial_state(c[i], p[i], q[i], mu, step_norm=nu)
         expected = jax.device_get(segment(state, c[i], p[i], q[i], mu, jnp.int32(7)))
         for a, e in zip(actual, expected):
             np.testing.assert_allclose(a[i], e, rtol=3e-6, atol=3e-7)

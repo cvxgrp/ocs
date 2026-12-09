@@ -142,9 +142,7 @@ transport marginal operator, `operator_norm="bound"` reads a declared norm
 bound, `equilibrate="construct"` takes one scalar step when every operator
 declares itself well conditioned, and
 `iteration_kernel=ocs.experimental.flow_step` reads the diagonal and the
-sparse arrays of the flow incidence. The specialized transport solver
-centers its starting potentials with a closed-form solve of the marginal
-operator's Gram system, which uses that operator's known structure. The hybrid imaging variants
+sparse arrays of the flow incidence. The hybrid imaging variants
 (`ocs.variants.ProductCGHybrid`) use the imaging operators' Fourier
 structure. The validation harness `ocs.cvxpy_harness` forms the matrix. The
 options differ otherwise only in

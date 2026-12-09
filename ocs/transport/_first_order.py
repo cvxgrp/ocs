@@ -72,19 +72,95 @@ def initial_state(m,n,mu,*,reference=False,step_norm=None):
     return (x,u,v,jnp.zeros(m,jnp.float32),jnp.zeros(n,jnp.float32),
         jnp.zeros(m,jnp.float32),jnp.zeros(n,jnp.float32),tau,sigma,jnp.int32(0))
 
+#: Largest number of plan entries in one row chunk of a Gram product of the start.
+GRAM_CHUNK_ENTRIES = 1 << 24
+#: Conjugate gradients of the start stop at this residual, relative to the first one.
+START_CG_TOL = 1e-5
+#: and after at most this many Gram products.
+START_CG_MAX = 50
+
+
+def gram_rows(m, n, chunk_entries=GRAM_CHUNK_ENTRIES):
+    """``apply(ur, uc) = K (K^T (ur, uc))`` for the marginal operator K X = (X 1, X^T 1).
+
+    It applies the adjoint K^T (ur, uc) = ur 1^T + 1 uc^T and then the forward
+    product (row sums, column sums) to that, one row chunk at a time, so no
+    m x n array is held. These are the operator's two products and nothing else:
+    no property of K K^T is used.
+    """
+    rows = int(max(1, min(m, chunk_entries // max(n, 1))))
+    chunks = (m + rows - 1) // rows
+    padded = chunks * rows
+
+    def apply(ur, uc):
+        urp = jnp.pad(ur, (0, padded - m))
+
+        def body(i, carry):
+            r, c = carry
+            i0 = i * rows
+            ub = lax.dynamic_slice(urp, (i0,), (rows,))
+            valid = (i0 + jnp.arange(rows)) < m
+            z = jnp.where(valid[:, None], ub[:, None] + uc[None, :], 0)   # rows of K^T (ur, uc)
+            r = lax.dynamic_update_slice(r, jnp.sum(z, axis=1), (i0,))     # K: row sums
+            return r, c + jnp.sum(z, axis=0)                               # K: column sums
+        r, c = lax.fori_loop(0, chunks, body,
+                             (jnp.zeros(padded, ur.dtype), jnp.zeros(n, ur.dtype)))
+        return r[:m], c
+    return apply
+
+
+def gram_start(kc_row, kc_col, p, q, mu, apply_gram, tol=START_CG_TOL, max_steps=START_CG_MAX):
+    """Potentials y = (u, v) with K K^T y = -(K c + mu b), by conjugate gradients.
+
+    With X >= 0 dropped, the minimizer of <c, X> + (mu/2)||X||^2 subject to
+    K X = b = (p, q) is X = -(c + K^T y)/mu, where y solves this system. The
+    operator is reached only through K c (one forward product, formed by the
+    caller) and ``apply_gram`` (an adjoint product followed by a forward
+    product). Conjugate gradients start at zero and stop when the residual
+    falls to ``tol`` times the first one, or after ``max_steps`` products. The
+    system is singular but consistent, so the iterates stay in the range of
+    K K^T and K^T y is the same for every solution. Returns u, v and the
+    number of Gram products.
+    """
+    def dot(a, b):
+        return jnp.sum(a[0] * b[0]) + jnp.sum(a[1] * b[1])
+
+    r = (-(kc_row + mu * p), -(kc_col + mu * q))
+    y = (jnp.zeros_like(r[0]), jnp.zeros_like(r[1]))
+    rr = dot(r, r)
+    stop = (tol * tol) * rr
+
+    def cond(s):
+        return (s[3] > stop) & (s[4] < max_steps)
+
+    def body(s):
+        y, r, d, rr, k = s
+        ad = apply_gram(*d)
+        dad = dot(d, ad)
+        alpha = jnp.where(dad > 0, rr / jnp.where(dad > 0, dad, 1), 0)
+        y = (y[0] + alpha * d[0], y[1] + alpha * d[1])
+        r = (r[0] - alpha * ad[0], r[1] - alpha * ad[1])
+        rn = dot(r, r)
+        beta = jnp.where(rr > 0, rn / jnp.where(rr > 0, rr, 1), 0)
+        d = (r[0] + beta * d[0], r[1] + beta * d[1])
+        return y, r, d, rn, k + 1
+    y, _r, _d, _rr, k = lax.while_loop(cond, body, (y, r, r, rr, jnp.int32(0)))
+    return y[0], y[1], k
+
+
 @jax.jit
 def centered_initial_state(cost,p,q,mu,step_norm=None):
-    """Algebraic equality-constrained quadratic dual, before nonnegativity.
+    """Equality-constrained quadratic dual, before nonnegativity, from products.
 
-    One cost marginal action, no iteration/search/optimizer. The returned primal
-    start remains zero. Potentials are derived from original inputs only.
+    The potentials solve K K^T y = -(K c + mu b) by conjugate gradients
+    (``gram_start``), with K reached only through its forward and adjoint
+    products (Miria, 2026-12-09). The returned primal start remains zero.
     """
     m,n=cost.shape
     row=jnp.sum(cost,axis=1);col=jnp.sum(cost,axis=0)
-    offset=(jnp.sum(row)+mu*jnp.sum(p))/(2*jnp.float32(m)*jnp.float32(n))
-    up=(row+mu*p)/n-offset;vp=(col+mu*q)/m-offset
+    u,v,_=gram_start(row,col,p,q,mu,gram_rows(m,n))
     state=initial_state(m,n,mu,step_norm=step_norm)
-    return (state[0],-up,-vp,*state[3:])
+    return (state[0],u,v,*state[3:])
 
 def make_segment(accelerated=True,execution='xla',donate=True):
     """Dynamic cap: one executable reused without restart or reinitialization."""
