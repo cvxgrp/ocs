@@ -121,7 +121,7 @@ OCS has one default stopping test and two options. On the default path,
 compiling a family and solving it with the residual test reach every
 operator `K` only through its forward and adjoint products. No array of an
 operator is read, and neither is its class or any fact it declares about
-itself: the first identity term without an offset is the primal term and
+itself, apart from the program cache described below: the first identity term without an offset is the primal term and
 every other term is a dual term, and the scaling is the stochastic
 matrix-free equilibration, from products. The scaling options
 `equilibrate="ras"` and `metric_classes={i: "spatial_full"}` estimate what
@@ -134,6 +134,14 @@ and the constructed metric is built from products on every family, also
 when every operator declares itself well conditioned. The specialized
 transport solver computes its starting potentials by conjugate gradients
 through the marginal operator's products.
+
+One mechanism looks at an operator object without entering the
+arithmetic. The scaling's compiled program is cached, and for the shipped
+operator classes the cache key records the operator's class and fields
+(array identities, shapes, dtypes and scalar values, never array entries),
+so that a program compiled for one operator is not reused after that
+operator changes. An operator given only as functions skips the cache. The
+iterates are the same either way.
 
 The certified gap is evaluated under `accuracy="objective_gap"`, by
 `certificate()`, `objective_bound()`, `validate()` and `report_text()`, by a
@@ -149,6 +157,8 @@ block). Two parts of the certified gap use an operator's structure: the
 `"packing"` route reads the resource matrix and the dimensions of `BinPack`,
 and the no-DC imaging family's equality-projected witness uses the
 operators' known structure, including a Fourier-symbol preconditioner.
+Whether these routes and the ridge route apply is decided when the
+certified gap is first evaluated, never by the compile and solve.
 
 Other options that read more than products: `operator_norm="bound"` takes
 its steps from a norm bound each operator declares about itself, and

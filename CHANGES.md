@@ -2,6 +2,15 @@
 
 ## 0.3.10 (2026-12-09)
 
+- 2026-12-09: the default compile and solve no longer decide whether the three objective-bound routes that read
+  facts about an operator beyond its products apply. These are the no-DC imaging witness (it reads `FFTMask` and
+  `Gradient3D` fields), the packing route (`Weighted` and `BinPack`), and the ridge route (an identity test on the
+  dual operators). Each is decided at its first use: an objective bound, the objective-gap drive, or a read of
+  `meta["dual_routes"]` or `meta["equality_projected_route"]`. Iterates, statuses, and bounds are unchanged.
+  One mechanism still looks at an operator object on the default path, outside the arithmetic: the cache of the
+  SMFE compiled program keys the shipped operator classes on their class and fields (array identities, shapes,
+  dtypes, and scalar values, never array entries), so a program is not reused after its operator changes.
+  Operators given only as functions skip the cache, and the iterates are the same either way (docs/guide.md).
 - 2026-12-08: `problem.solve(method="OCS")` solves a CVXPY problem with OCS on stock CVXPY. Importing
   `ocs.cvxpy_mf` registers the method through CVXPY's public `Problem.register_solve`, so no CVXPY file is
   modified. The method cone-lowers the problem with CVXPY's own reductions and passes it to OCS before matrix

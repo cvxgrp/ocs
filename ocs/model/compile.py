@@ -9,6 +9,7 @@ the GPU via solve_instance / solve_many, with optional warm starts.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace as _dc_replace
+import collections.abc
 import functools
 import math
 import numbers
@@ -704,6 +705,91 @@ def _make_batch_status_checks(infeas, *, batched=True):
         return jnp.where(valid, code, 1)
 
     return operand_jit(jax.vmap(classify) if batched else classify)
+
+
+class _OnFirstRead(collections.abc.Mapping):
+    """A mapping whose entries are filled by ``settle`` on its first read.
+
+    The family's dual-bound routes are held this way.  Deciding whether a
+    route applies reads facts about an operator beyond its products (its
+    class, declared fields), so it is decided when a route is first
+    consulted, never by the default compile and solve."""
+
+    def __init__(self, data, settle):
+        self._data, self._settle = data, settle
+
+    def _ready(self):
+        self._settle()
+        return self._data
+
+    def __getitem__(self, key):
+        return self._ready()[key]
+
+    def __iter__(self):
+        return iter(self._ready())
+
+    def __len__(self):
+        return len(self._ready())
+
+    def __repr__(self):
+        return repr(self._ready())
+
+
+class _FamilyMeta(dict):
+    """The compile record.  The keys named in ``deferred`` are written by
+    ``fill`` on the first read of any of them, or of the record as a whole
+    (iteration, items, values, copy, repr, comparison, pickling).  Reading any
+    other key fills nothing, so the solve never triggers it."""
+
+    def __init__(self, data, fill, deferred):
+        super().__init__(data)
+        self._fill = fill
+        self._deferred = frozenset(deferred)
+
+    def _settle(self):
+        fill, self._fill = self._fill, None
+        if fill is not None:
+            fill(self)
+
+    def __getitem__(self, key):
+        if key in self._deferred:
+            self._settle()
+        return dict.__getitem__(self, key)
+
+    def get(self, key, default=None):
+        if key in self._deferred:
+            self._settle()
+        return dict.get(self, key, default)
+
+    def __iter__(self):
+        self._settle()
+        return dict.__iter__(self)
+
+    def items(self):
+        self._settle()
+        return dict.items(self)
+
+    def values(self):
+        self._settle()
+        return dict.values(self)
+
+    def copy(self):
+        self._settle()
+        return dict(dict.items(self))
+
+    def __repr__(self):
+        self._settle()
+        return dict.__repr__(self)
+
+    def __eq__(self, other):
+        self._settle()
+        return dict.__eq__(self, other)
+
+    __hash__ = None
+
+    def __reduce__(self):
+        self._settle()
+        return (dict, (dict(dict.items(self)),))
 
 
 class CompiledFamily:
@@ -1493,7 +1579,8 @@ class CompiledFamily:
         # operands, each check evaluates on host inputs (the traced evaluator
         # uploads its own, the tiled route streams), and everything returns
         # to the device for the return path.
-        separated = (bool(getattr(self._objective_bound, "phase_separated", False))
+        _sep = getattr(self._objective_bound, "phase_separated", False)
+        separated = (bool(_sep() if callable(_sep) else _sep)
                      and self._single_drive is None and self._resolve_dense is self._resolve)
         d = self._resolve(data or {})
         # Patch L: ONE resolve when the dense resolver is the resolver itself (the dense
@@ -5327,17 +5414,23 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     # ocs.solver.nodc_witness certifies an equality-eliminated float64 witness
     # instead. Eligibility is decided from exact host facts (operator types,
     # the integer index set, the grid shape); no matrix is formed or read.
+    # Those facts describe the operator beyond its products, so they are read
+    # only when an objective bound is first evaluated (_settle_routes), never
+    # by the default compile and solve.
     _nodc_route = None
-    if (bound_capable_all and type(g_block) is NonNeg and len(blocks) == 2
-            and family.cost_fn is None
-            and sorted(type(b).__name__ for b in blocks) == ["GroupL2", "SumSquares"]):
-        _i_data = 0 if type(blocks[0]) is SumSquares else 1
-        _i_tv = 1 - _i_data
-        if (type(ops[_i_data]) is FFTMask and type(ops[_i_tv]) is Gradient3D
-                and int(blocks[_i_tv].g) == 3):
-            _nodc_route = _nodc_witness.EqualityProjectedRoute(
-                ops[_i_data], ops[_i_tv], float(blocks[_i_tv].lam),
-                slices[_i_data], slices[_i_tv], n, m)
+
+    def _build_nodc_route():
+        if (bound_capable_all and type(g_block) is NonNeg and len(blocks) == 2
+                and family.cost_fn is None
+                and sorted(type(b).__name__ for b in blocks) == ["GroupL2", "SumSquares"]):
+            _i_data = 0 if type(blocks[0]) is SumSquares else 1
+            _i_tv = 1 - _i_data
+            if (type(ops[_i_data]) is FFTMask and type(ops[_i_tv]) is Gradient3D
+                    and int(blocks[_i_tv].g) == 3):
+                return _nodc_witness.EqualityProjectedRoute(
+                    ops[_i_data], ops[_i_tv], float(blocks[_i_tv].lam),
+                    slices[_i_data], slices[_i_tv], n, m)
+        return None
 
     # ---- primal restoration: a point that is ACTUALLY feasible -----------
     # Eligible when scaling toward the origin stays primal-feasible and the
@@ -5531,16 +5624,20 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     # one, which is again the BinPack structure.  So no products-only form of
     # this route exists, and it is labeled rather than removed.  Every bound it
     # proposes is still decided by the products-only gates.
+    # The eligibility test reads the operator's class and declared facts, so it
+    # runs only when an objective bound is first evaluated (_settle_routes).
     _packing_ok = False
     _packing_op = None
-    if (bound_capable_all and isinstance(g_block, NonNeg) and len(blocks) == 1
-            and isinstance(blocks[0], NonNeg) and type(ops[0]) is Weighted
-            and type(ops[0].base) is BinPack and tuple(slices[0]) == (0, m)):
-        # The weight Weighted declares about itself (its common value, or None);
-        # w itself is not read here.
-        if getattr(ops[0], "constant_weight", None) == -1.0:
-            _packing_ok = True
-            _packing_op = ops[0].base
+
+    def _packing_eligibility():
+        if (bound_capable_all and isinstance(g_block, NonNeg) and len(blocks) == 1
+                and isinstance(blocks[0], NonNeg) and type(ops[0]) is Weighted
+                and type(ops[0].base) is BinPack and tuple(slices[0]) == (0, m)):
+            # The weight Weighted declares about itself (its common value, or None);
+            # w itself is not read here.
+            if getattr(ops[0], "constant_weight", None) == -1.0:
+                return True, ops[0].base
+        return False, None
 
     def _packing_route(x, y, data):
         l, c = data
@@ -5600,17 +5697,20 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
             return scale
         return None
 
+    # The identity test on the dual operators runs only when an objective
+    # bound is first evaluated (_settle_routes), never in the default compile.
     _ridge_ok = False
     _ridge_index = None
     _ridge_scale = None
-    if bound_capable_all and isinstance(g_block, NonNeg) and len(blocks) >= 2:
-        _cand = [i for i, (b, op) in enumerate(zip(blocks, ops))
-                 if isinstance(op, Identity) and tuple(op.shape) == (n, n)
-                 and _sum_squares_scale(b) is not None]
-        if len(_cand) == 1:
-            _ridge_ok = True
-            _ridge_index = _cand[0]
-            _ridge_scale = _sum_squares_scale(blocks[_cand[0]])
+
+    def _ridge_eligibility():
+        if bound_capable_all and isinstance(g_block, NonNeg) and len(blocks) >= 2:
+            _cand = [i for i, (b, op) in enumerate(zip(blocks, ops))
+                     if isinstance(op, Identity) and tuple(op.shape) == (n, n)
+                     and _sum_squares_scale(b) is not None]
+            if len(_cand) == 1:
+                return True, _cand[0], _sum_squares_scale(blocks[_cand[0]])
+        return False, None, None
 
     def _ridge_route(x, y, data):
         l, c = data
@@ -5645,12 +5745,27 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     # A route is built only when it is both requested and eligible.  Each is
     # jitted on its own, called only from the scalar controller, and charged
     # DUAL_ROUTE_OPERATOR_APPLICATIONS[name] per consultation.
-    _route_table = {"shift": (_shift_ok, _shift_route),
-                    "packing": (_packing_ok, _packing_route),
-                    "ridge": (_ridge_ok, _ridge_route)}
-    _dual_routes_jit = {name: (operand_jit(fn), DUAL_ROUTE_OPERATOR_APPLICATIONS[name])
-                        for name, (ok, fn) in _route_table.items()
-                        if ok and name in dual_routes}
+    # The table is filled by _settle_routes on its first use (an objective
+    # bound, the objective-gap drive, or a read of the family's routes or of
+    # meta["dual_routes"]), so the default compile and solve decide no
+    # eligibility that reads beyond products.
+    _dual_routes_jit = {}
+    _routes_settled = [False]
+
+    def _settle_routes():
+        nonlocal _nodc_route, _packing_ok, _packing_op, _ridge_ok, _ridge_index, _ridge_scale
+        if _routes_settled[0]:
+            return
+        _routes_settled[0] = True
+        _nodc_route = _build_nodc_route()
+        _packing_ok, _packing_op = _packing_eligibility()
+        _ridge_ok, _ridge_index, _ridge_scale = _ridge_eligibility()
+        _route_table = {"shift": (_shift_ok, _shift_route),
+                        "packing": (_packing_ok, _packing_route),
+                        "ridge": (_ridge_ok, _ridge_route)}
+        _dual_routes_jit.update({name: (operand_jit(fn), DUAL_ROUTE_OPERATOR_APPLICATIONS[name])
+                                 for name, (ok, fn) in _route_table.items()
+                                 if ok and name in dual_routes})
 
     @functools.lru_cache(maxsize=None)
     def _bound_evaluator(rounds, with_dual=False, recover=True):
@@ -5923,6 +6038,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     def _assessment_work_bound(rounds=32, recover=True):
         if not bound_capable_all:
             return 0
+        _settle_routes()
         extra = 0
         if (_nodc_route is not None and _nodc_route.eligible
                 and _nodc_witness.settings()["enabled"]):
@@ -5955,6 +6071,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
                         + ", ".join(sorted(set(_bound_uncapable)) or ["(missing value/conjugate oracle)"]),
                     "epistemic_limit": OBJECTIVE_BOUND_EPISTEMIC_LIMIT,
                     "operator_applications": 0, "rounds": rounds, "source": "unavailable"}
+        _settle_routes()
         raw = _bound_evaluator(rounds, bool(return_dual), bool(recover))(x, y, data)
         certifying_dual = None
         if return_dual:
@@ -6058,9 +6175,12 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     # patch D: the objective-gap drive holds its inactive state on the host
     # during checks when this family's no-DC route runs the tiled engine.
     objective_bound_fn.operator_applications_bound = _assessment_work_bound
-    objective_bound_fn.phase_separated = bool(
-        _nodc_route is not None and _nodc_route.eligible
-        and _nodc_route.params.get("engine") == "tiled")
+    # A function, so the route is settled only when the drive asks.
+    def _phase_separated():
+        _settle_routes()
+        return bool(_nodc_route is not None and _nodc_route.eligible
+                    and _nodc_route.params.get("engine") == "tiled")
+    objective_bound_fn.phase_separated = _phase_separated
 
     def objective_bound_many_fn(x, y, data, rounds=32, return_dual=False):
         """Per-row objective bound for a batch.
@@ -6159,16 +6279,27 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
                                    "ray_search_point": "re-validated as materialized, own adjoint"}
                                   if _psd_resolved else {"active": False}),
             "bound_anchor_setup_forward_actions": _anchor_probe_actions,
-            "equality_projected_route": (_nodc_route.describe() if _nodc_route is not None else None),
-            "dual_routes": {"requested": list(dual_routes),
-                            "eligible": {"shift": bool(_shift_ok), "packing": bool(_packing_ok),
-                                         "ridge": bool(_ridge_ok)},
-                            "enabled": sorted(_dual_routes_jit),
-                            "operator_applications": dict(DUAL_ROUTE_OPERATOR_APPLICATIONS),
-                            "sources": dict(DUAL_ROUTE_SOURCES),
-                            "structure_using": dict(DUAL_ROUTE_STRUCTURE_USING)},
+            # Filled by _fill_route_meta on the first read of either key.
+            "equality_projected_route": None,
+            "dual_routes": None,
             "scaling_classes": [b.scaling_class for b in blocks],
             "eval_kinds": [b.eval_kind for b in blocks]}
+
+    def _fill_route_meta(record):
+        _settle_routes()
+        record["equality_projected_route"] = (_nodc_route.describe()
+                                              if _nodc_route is not None else None)
+        record["dual_routes"] = {
+            "requested": list(dual_routes),
+            "eligible": {"shift": bool(_shift_ok), "packing": bool(_packing_ok),
+                         "ridge": bool(_ridge_ok)},
+            "enabled": sorted(_dual_routes_jit),
+            "operator_applications": dict(DUAL_ROUTE_OPERATOR_APPLICATIONS),
+            "sources": dict(DUAL_ROUTE_SOURCES),
+            "structure_using": dict(DUAL_ROUTE_STRUCTURE_USING)}
+
+    meta = _FamilyMeta(meta, fill=_fill_route_meta,
+                       deferred=("equality_projected_route", "dual_routes"))
 
     def _step_source(j):
         s, e = slices[j]
@@ -6263,7 +6394,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
                               refine_policy=refine_policy, refine_budget=refine_budget,
                               refine_memory_bytes=refine_memory_bytes,
                               refine_structure=refine_structure)
-        _fam._dual_routes = _dual_routes_jit
+        _fam._dual_routes = _OnFirstRead(_dual_routes_jit, _settle_routes)
         _fam._anchor_mix = _anchor_mix
         _fam._anchor_finite = _anchor_finite
         _fam._primal_assess = _primal_assess
@@ -6340,7 +6471,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
                                             (lambda declared: (lambda x, y, data:
                                              contract_factory(declared)(
                                                  x, y, expand_compact_data(data))))))
-    _fam._dual_routes = _dual_routes_jit
+    _fam._dual_routes = _OnFirstRead(_dual_routes_jit, _settle_routes)
     _fam._anchor_mix = _anchor_mix
     _fam._anchor_finite = _anchor_finite
     _fam._primal_assess = _primal_assess
