@@ -19,10 +19,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from ..operators.common import Identity, Diagonal, Dense, Weighted
+from ..operators.common import Identity, Weighted
 from ..operators.structured import BinPack, Gradient3D
 from ..operators.fft import FFTMask
-from ..prox.base import ProxBlock, _has_oracle
+from ..prox.base import ProxBlock, _Scaled, _has_oracle
 from ..prox.library import SumSquares, Zero, NonNeg, GroupL2, L1
 from ..prox.cones import (ExpCone, ExpConeBatch, PowerCone, PowerConeBatch,
                           PSDCone, SecondOrderCone, SOCBatch,
@@ -298,33 +298,52 @@ WITNESS_CONTRACTION_DEFAULT = "once"
 
 # The dual-bound routes of the objective-gap controller (0.3.6), selected per
 # compile by ``dual_routes``.  Each one builds ONE more dual candidate from the
-# current iterate, for one structure decided on exact host facts at compile
-# time; each candidate is validated by the evaluator's strict-bound gates, and a
-# route is consulted only at a check where the evaluator's own packet does not
-# meet the criterion.  None of them changes criterion (7), the acceptance
-# predicate or any validity gate.
+# current iterate, for one structure decided at compile time.  Each candidate
+# is validated by the evaluator's strict-bound gates, and a route is consulted
+# only at a check where the evaluator's own packet does not meet the
+# criterion.  None of them changes criterion (7), the acceptance predicate or
+# any validity gate.
 #   "shift":   the recession shift.  The block-wise exact projection of the
 #              iterate moved along w (+1 on unrestricted dual blocks, -1 on
 #              NonNeg dual blocks, 0 elsewhere), a recession direction of
 #              every block domain, by the smallest step that clears the
 #              coupling with a rounding allowance.  Eligible when the primal
 #              block is NonNeg and some dual block is NonNeg or unrestricted.
+#              Operators are reached only through their products.
 #   "packing": the packing-LP assignment dual.  The iterate's resource dual
 #              (projected onto >= 0) with the smallest admissible assignment
 #              dual for it, formed in scoped float64 and rounded up.  Eligible
 #              when the primal block is NonNeg and the only dual block is
-#              NonNeg with operator Weighted(BinPack, -1).
-#   "ridge":   the compound ridge.  The multiplier of the one SumSquares dual
-#              block with operator Diagonal(d > 0) on all n columns,
-#              reconstructed from the other blocks (projected into their own
-#              domains), formed in scoped float64 and rounded up.  Eligible
-#              when the primal block is NonNeg and there is exactly one such
-#              block among at least two dual blocks.
+#              NonNeg with operator Weighted(BinPack, -1).  STRUCTURE-USING
+#              (DUAL_ROUTE_STRUCTURE_USING): it reads the BinPack resource
+#              matrix Rmat and the dimensions I, R and B.  The assignment dual
+#              of a task is a maximum over the columns that task touches, a
+#              max-plus operation on the operator's sparsity pattern that no
+#              combination of forward and adjoint products expresses without
+#              knowing which rows are tasks and which columns each one covers.
+#   "ridge":   the compound ridge.  The multiplier of the one dual block
+#              through the identity on all n columns whose block is
+#              SumSquares scaled by mu > 0 (``ocs.ir.Term(ocs.Identity(n),
+#              ocs.SumSquares().scaled(mu))``), reconstructed from the other
+#              blocks (projected into their own domains), formed in scoped
+#              float64 and rounded up.  The scale mu is read from the block.
+#              Nothing is read from any operator: the other blocks enter
+#              through their adjoint products.  Eligible when the primal block
+#              is NonNeg and there is exactly one such block among at least
+#              two dual blocks.
 DUAL_ROUTES = ("shift", "packing", "ridge")
 DUAL_ROUTES_DEFAULT = ("shift", "packing", "ridge")
 #: ``Solution.objective_bound_source`` when a route's candidate certified.
 DUAL_ROUTE_SOURCES = {"shift": "recession_shift", "packing": "packing_assignment_dual",
                       "ridge": "ridge_nonneg_compound"}
+#: The routes that use an operator's structure beyond its forward and adjoint
+#: products, with what they read.  Recorded in ``meta["dual_routes"]`` and in
+#: each consultation's entry of ``Solution.gap_history`` (None there for a
+#: route that uses products only).
+DUAL_ROUTE_STRUCTURE_USING = {
+    "packing": ("reads the BinPack resource matrix Rmat and its dimensions I, R and B: "
+                "the assignment dual of each task is a maximum over the columns that "
+                "task touches, taken on the operator's sparsity pattern")}
 #: Operator applications charged per consultation, counted at the call sites
 #: of each route's traced body as the evaluator counts its own (an upper
 #: bound: XLA may fuse identical subexpressions).  shift: the forward
@@ -333,8 +352,9 @@ DUAL_ROUTE_SOURCES = {"shift": "recession_shift", "packing": "packing_assignment
 #: application, the float64 resource-row adjoint of the projected resource
 #: dual and the adjoint of the witness.  ridge: the forward application, the
 #: adjoint of the non-ridge blocks and the adjoint of the witness.  As in the
-#: evaluator's count, the float64 envelope of the strict-bound gate on the
-#: guarded Dense and BinPack families is not counted separately.
+#: evaluator's count, the float64 adjoints of the coupling recompute (one in
+#: the strict-bound gate, and in shift one more for the proposal's margin) are
+#: not counted here.
 DUAL_ROUTE_OPERATOR_APPLICATIONS = {"shift": 4, "packing": 3, "ridge": 3}
 
 #: Names the exact normalization in force, so a stored decision can be
@@ -346,12 +366,6 @@ DUAL_ROUTE_OPERATOR_APPLICATIONS = {"shift": 4, "packing": 3, "ridge": 3}
 #: l2 norm of the primal residual, and l2 norm of the dual residual".  The
 #: stricter rigorous bracket is computed and reported beside it.
 ACCEPTANCE_POLICY_ID = "returned-point-three-condition-scaleinv-v2"
-
-#: A single bin-packing operator with more primal entries than this has the
-#: f64 rounding guard of its orthant assessment evaluated in chunks of tasks
-#: (see _binpack_guard_chunked in compile_family), so that no f64 array of the
-#: full primal size is held.
-_BINPACK_GUARD_CHUNK_ENTRIES = 1 << 25
 
 
 def gap_budget(upper, lower, tol_rel, *, maximum=max, absolute=abs):
@@ -723,7 +737,9 @@ class CompiledFamily:
                             "status": OBJECTIVE_BOUND_STATUS.get(int(res["status"]), "unknown"),
                             "certifying_dual_coupling_defect": float(res["defect"]),
                             "allowance_max": float(res["margin_max"]), "need_max": float(res["need_max"]),
-                            "seconds": seconds, "operator_applications": int(n_ops)}
+                            "seconds": seconds, "operator_applications": int(n_ops),
+                            # What the route reads beyond products (None: products only).
+                            "structure_using": DUAL_ROUTE_STRUCTURE_USING.get(name)}
             if valid and (best is None or bound > best[1]):
                 best = (name, bound, res)
         incumbent_ok = bool(ob.get("objective_lower_bound_available", False))
@@ -785,9 +801,9 @@ class CompiledFamily:
         self._resolve_dense = resolve_data if resolve_dense is None else resolve_dense
         self._report = report
         # ``report_device`` is the UN-JITTED report body.  vmap must trace
-        # the body itself: its guarded objective-bound assessment runs in a
+        # the body itself: its float64 coupling assessment runs in a
         # scoped float64 context, and batching an already jitted evaluator
-        # re-traces that block outside the scope (float64 Dense products
+        # re-traces that block outside the scope (float64 adjoint products
         # truncated to float32, then a mixed-dtype add).
         self._report_many = (operand_jit(jax.vmap(report_device))
                              if report_device is not None else None)
@@ -3272,13 +3288,16 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     turns them off; ``None`` takes ``DUAL_ROUTES_DEFAULT``) selects the
     dual-bound routes of the objective-gap controller (``DUAL_ROUTES``).  Each
     route builds one more dual candidate from the current iterate, for one
-    structure decided on exact host facts at compile time: ``"shift"``, the
-    recession shift (primal block NonNeg, some dual block NonNeg or
-    unrestricted); ``"packing"``, the packing-LP assignment dual (primal block
+    structure decided at compile time.  ``"shift"``, the recession shift
+    (primal block NonNeg, some dual block NonNeg or unrestricted), uses
+    products only.  ``"packing"``, the packing-LP assignment dual (primal block
     NonNeg, the only dual block NonNeg with operator ``Weighted(BinPack,
-    -1)``); ``"ridge"``, the compound ridge (primal block NonNeg, exactly one
-    SumSquares dual block with operator ``Diagonal(d > 0)`` on all columns,
-    among at least two dual blocks).  A requested route that is not eligible
+    -1)``), is structure-using: it reads the resource matrix and the
+    dimensions of ``BinPack`` (``DUAL_ROUTE_STRUCTURE_USING``).  ``"ridge"``,
+    the compound ridge (primal block NonNeg, exactly one dual block through
+    ``Identity(n)`` whose block is ``SumSquares`` scaled by mu > 0, among at
+    least two dual blocks), takes mu from the block and reads nothing from any
+    operator.  A requested route that is not eligible
     is not built.  At a check where the evaluator's own packet meets the
     criterion no route runs, and the pair, status and iteration count returned
     there are those of ``dual_routes=()``; a run can therefore differ from
@@ -4507,242 +4526,174 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         """The argument of g^*: z = -K^T y - c."""
         return -kty - c
 
-    # A demonstrated LP failure occurs when a dense float32 adjoint rounds a
-    # negative slack to zero. For this explicit operator class only, bound the
-    # product/accumulation and subsequent ray-scaling error by an absolute
-    # adjoint action. No matrix is extracted from an opaque operator. The
-    # conservative envelope also covers rounding the proposed scaled witness.
-    _dense_orthant_guard = (type(g_block) is NonNeg and
-                           all(type(op) is Dense for op in ops))
-    _allocation_orthant_guard = (type(g_block) is NonNeg and
-        any(type(op) is Weighted and type(op.base) is BinPack for op in ops) and
-        all(type(op) is Diagonal or
-            (type(op) is Weighted and type(op.base) is BinPack) for op in ops))
-    _guarded_orthant = _dense_orthant_guard or _allocation_orthant_guard
-
-    # Marginal sums are structurally explicit, but no constraint matrix is
-    # formed. Decide the LP domain using the represented multipliers and costs
-    # in scoped f64, including an outward roundoff allowance. The ordinary f32
-    # gate remains necessary. This is not a relaxation of the orthant domain.
-    from ..operators.structured import MarginalOperator
-    _marginal_orthant_guard = (type(g_block) is NonNeg and len(ops) == 1
-                               and type(ops[0]) is MarginalOperator)
-
-    def _marginal_domain(y, c):
-        if not _marginal_orthant_guard:
-            return jnp.asarray(True)
-        op = ops[0]
-        with jax.enable_x64():
-            yy = y.astype(jnp.float64)
-            cc = c.astype(jnp.float64).reshape(op.N, op.Mc)
-            u, v = yy[:op.N, None], yy[None, op.N:]
-            z = -u - v - cc
-            envelope = (8 * np.finfo(np.float64).eps) * (jnp.abs(u) + jnp.abs(v) + jnp.abs(cc))
-            ok = jnp.all(jnp.isfinite(z)) & jnp.all(z + envelope <= 0)
-        return ok
-
-    # ---- l1 coupling through a subsampled Fourier adjoint ---------------
-    # With g = lam ||x||_1 the coupling condition is ||-K^T y - c||_inf <= lam.
-    # L1.conj_in_domain is exact on its argument, but here its argument is the
-    # float32 FFT adjoint, whose componentwise rounding is of order
-    # eps32 ||y||_1 / sqrt(n). With lam << lam_max that can exceed 1e-4 lam,
-    # while the ray search sets its top only 64 ulps inside the float32
-    # boundary. A demonstrated false pass (Gaussian right-hand side, N = 1024)
-    # accepted a witness 4.4e-6 lam outside the domain in float64. For this
-    # structure only, the coupling of the REPRESENTED float32 witness is decided
-    # on a scoped float64 adjoint of the same operator (_fftmask_adjoint64),
-    # charged a componentwise envelope for the float64 transform. The domain is
-    # never relaxed; float32 search trials are unchanged proposals.
-    def _unique_frequency_subset(op):
-        # The fact FFTMask declares about its own indices at construction
-        # (nonempty, unique, in [0, n)); the indices themselves are not read here.
-        return getattr(op, "unique_subset", None) is True
-
-    _fft_l1_guard = (type(g_block) is L1 and bool(ops)
-                     and all(type(op) is FFTMask and _unique_frequency_subset(op)
-                             for op in ops))
-    _eps64 = float(np.finfo(np.float64).eps)
+    # ---- the coupling of the represented witness, recomputed in float64 ----
+    # Two demonstrated failures motivate this.  In an LP a float32 adjoint
+    # rounded a negative slack to zero, and an invalid dual was accepted.  In
+    # a lasso through a subsampled Fourier operator (Gaussian right-hand side,
+    # N = 1024) the float32 adjoint accepted a witness 4.4e-6 lam outside the
+    # l1 dual domain in float64.  For the two primal blocks whose coupling
+    # -K^T y - c in dom g^* is an elementwise test, NonNeg (z <= 0) and L1
+    # (|z| <= lam), the coupling of the represented float32 witness is
+    # therefore decided twice: by the float32 test on rmatvec(y), as in every
+    # family, and by g's own test on K^T y recomputed in float64.  The
+    # recompute applies each operator's own rmatvec to the float64 copy of the
+    # witness inside a scoped jax.enable_x64.  An operator is reached only
+    # through that adjoint product: no entry, array, class or declared fact of
+    # it is read, and every operator is treated alike.  An operator whose
+    # rmatvec does not return float64 there (its closure casts to float32,
+    # cannot be traced in float64, or fails when run with float64 off, as a
+    # host callback does) contributes its float32 product, and a
+    # family in which no operator evaluates in float64 keeps the float32
+    # decision alone.  The float64 decision is tolerance-free on the float64
+    # products.  It is not an enclosure of their own rounding
+    # (OBJECTIVE_BOUND_EPISTEMIC_LIMIT), and the domain is never relaxed.
+    _coupling_kind = (("orthant" if type(g_block) is NonNeg else
+                       "l1" if type(g_block) is L1 else None)
+                      if bound_capable_all else None)
     _eps32 = float(np.finfo(np.float32).eps)
+    _tiny32 = float(np.finfo(np.float32).tiny)
+    _capable_memo = []
 
-    def _fftmask_adjoint64(op, u):
-        """K^T u for one FFTMask in float64: the operator ``op.rmatvec``
-        applies (both of its implementations represent this adjoint). The kept
-        real and imaginary parts are scattered as two float64 arrays at the
-        unique indices; a complex128 scatter is serialized by XLA on the GPU
-        (no 16-byte atomic), measured at about 3 s per gap check at
-        N = 262,144. One complex128 inverse FFT follows. Assessment only."""
-        zr = jnp.zeros(op.n, jnp.float64).at[op.idx].set(u[:op.m], unique_indices=True)
-        zi = jnp.zeros(op.n, jnp.float64).at[op.idx].set(u[op.m:], unique_indices=True)
-        return jnp.real(jnp.fft.ifft(jax.lax.complex(zr, zi), norm="ortho"))
+    def _executes_in_float64(op, rows):
+        """One float64 adjoint product of the zero vector, run the way the
+        assessment runs it: traced under a scoped jax.enable_x64 and executed
+        with float64 off.  A host callback, for one, receives its arguments
+        converted to float32 there, so its float64 product fails.  Run
+        eagerly even when first reached inside a trace."""
+        def probe(u):
+            with jax.enable_x64():
+                return jnp.all(jnp.isfinite(op.rmatvec(u.astype(jnp.float64))))
+        try:
+            with jax.ensure_compile_time_eval(), jax.enable_x64(False):
+                return bool(jax.block_until_ready(jax.jit(probe)(np.zeros(rows, np.float32))))
+        except Exception:              # the float64 product does not run here
+            return False
 
-    def _fft_gamma(n_op, eps):
-        # Componentwise envelope constant of one length-n transform: each output
-        # is a sum of the n inputs over ceil(log2 n) butterfly levels; 16 ulps
-        # per level covers complex products, twiddles and additions, and 64 more
-        # cover the ortho scaling, the scatter(-add) and non-radix-2 paths.
-        levels = max(1, int(math.ceil(math.log2(max(2, int(n_op))))))
-        return (16 * levels + 64) * eps
+    def _float64_capable():
+        """Per dual block, whether its operator's rmatvec returns a float64
+        array of the primal size for a float64 input under jax.enable_x64,
+        and runs in the assessment's arithmetic context.  Decided once, on
+        first use, by abstract evaluation (shapes and dtypes) and then one
+        adjoint product of the zero vector (_executes_in_float64)."""
+        if not _capable_memo:
+            found = []
+            for op, (a, b) in zip(ops, slices):
+                try:
+                    with jax.enable_x64():
+                        out = jax.eval_shape(op.rmatvec,
+                                             jax.ShapeDtypeStruct((b - a,), jnp.float64))
+                    ok = (getattr(out, "dtype", None) == jnp.float64
+                          and tuple(getattr(out, "shape", ())) == (n,))
+                except Exception:      # an adjoint that cannot be traced in float64
+                    ok = False
+                found.append(ok and _executes_in_float64(op, b - a))
+            _capable_memo.append(tuple(found))
+        return _capable_memo[0]
 
-    def _fft_l1_assess(y, c):
-        """(ok, ratio, allowance) for the represented float32 witness ``y``.
+    def _float64_active():
+        """True when the coupling is recomputed in float64: an elementwise
+        coupling, and at least one operator that evaluates in float64."""
+        return _coupling_kind is not None and any(_float64_capable())
 
-        ``ok``: max|-K^T y - c| plus the float64 envelope is <= lam, decided in
-        float64.  ``ratio``: that total over lam, rounded up to float32.
-        ``allowance``: the a priori float32 envelope of the same adjoint over
-        lam (rounded up), i.e. how far the float32 test could be from the true
-        value. ``allowance`` is a band for the scaled fallback and a
-        diagnostic; it is never a slack on the domain."""
+    def _orthant64():
+        return _coupling_kind == "orthant" and _float64_active()
+
+    def _subnormal32(v):
+        """Whether a float32 array holds a subnormal entry.  A float32 product
+        may flush it to zero, so the point assessed would not be the
+        represented witness.  Reads the witness only."""
+        if v.dtype != jnp.float32:
+            return jnp.asarray(False)
+        bits = jax.lax.bitcast_convert_type(v, jnp.uint32) & 0x7fffffff
+        return jnp.any((bits != 0) & (bits < 0x00800000))
+
+    def _flush_subnormal32(v):
+        """A proposal's subnormal float32 coordinates replaced by zero (every
+        affected domain is an orthant or the whole space).  It changes only
+        the proposed witness, which is then checked normally."""
+        if v.dtype != jnp.float32:
+            return v
+        bits = jax.lax.bitcast_convert_type(v, jnp.uint32) & 0x7fffffff
+        return jnp.where((bits != 0) & (bits < 0x00800000), jnp.zeros_like(v), v)
+
+    def _coupling_float64(y, c, kty32=None):
+        """(ok, ratio, discrepancy) for the represented float32 witness ``y``,
+        decided on K^T y recomputed in float64 through the operators' own
+        adjoint products.
+
+        ``ok``: g's own conjugate-domain test on -K^T y - c in float64, every
+        entry finite, and (NonNeg) no subnormal witness entry.  ``ratio``:
+        for L1, max|-K^T y - c| / lam rounded up to float32 (NaN for NonNeg).
+        ``discrepancy``: when the float32 adjoint ``kty32`` of the same point
+        is given, |K^T y (float64) - kty32| per column, rounded up to float32,
+        plus 2 m tiny32 for a float32 flush to zero (zero at y = 0), and
+        infinite for a subnormal NonNeg witness.  It is a MEASURED difference
+        of two products, used to place proposals inside the domain.  It is
+        never a slack on the domain."""
+        caps = _float64_capable()
         # The point assessed is the materialized witness, never a fused
         # higher-precision expression of it.
         y = jax.lax.optimization_barrier(y)
+        fallback = [None if able else op.rmatvec(y[a:b])
+                    for op, (a, b), able in zip(ops, slices, caps)]
         with jax.enable_x64():
-            y64 = y.astype(jnp.float64)
-            c64 = jnp.asarray(c).astype(jnp.float64)
-            kty = sum(_fftmask_adjoint64(op, y64[s:e]) for op, (s, e) in zip(ops, slices))
-            assert kty.dtype == jnp.float64
-            peak = jnp.max(jnp.abs(-kty - c64))
-            env64 = jnp.zeros((), jnp.float64)
-            env32 = jnp.zeros((), jnp.float64)
-            for op, (s, e) in zip(ops, slices):
-                mass = jnp.sum(jnp.abs(y64[s:e])) / math.sqrt(op.n)
-                env64 = env64 + _fft_gamma(op.n, _eps64) * mass
-                env32 = env32 + _fft_gamma(op.n, _eps32) * mass
-            # The sum over operators and the subtraction of c.
-            scale = jnp.max(jnp.abs(kty)) + jnp.max(jnp.abs(c64))
-            env64 = env64 + (len(ops) + 2) * _eps64 * scale
-            env32 = env32 + (len(ops) + 2) * _eps32 * scale
-            total = (peak + env64) * (1.0 + 4 * _eps64)
-            lam = float(g_block.lam)
-            finite = (jnp.all(jnp.isfinite(y64)) & jnp.all(jnp.isfinite(c64))
-                      & jnp.isfinite(total))
-            ok = finite & (total <= lam)
-            if lam > 0:
-                ratio, allow = total / lam, env32 / lam
+            f64 = jnp.float64
+            y64 = y.astype(f64)
+            c64 = jnp.asarray(c).astype(f64)
+            kty = None
+            for op, (a, b), able, fb in zip(ops, slices, caps, fallback):
+                term = (op.rmatvec(y64[a:b]) if able else fb).astype(f64)
+                kty = term if kty is None else kty + term
+            assert kty.dtype == f64
+            z = -kty - c64
+            finite = jnp.all(jnp.isfinite(y64)) & jnp.all(jnp.isfinite(z))
+            ok = finite & g_block.conj_in_domain(z)
+            if _coupling_kind == "l1":
+                lam = float(g_block.lam)
+                peak = jnp.max(jnp.abs(z))
+                ratio = peak / lam if lam > 0 else jnp.where(peak == 0, 0.0, jnp.inf)
+                ratio = jnp.where(finite, ratio, jnp.inf)
+                # An unconditional upward step: no round trip for XLA to fold.
+                ratio32 = jnp.nextafter(ratio.astype(jnp.float32), jnp.float32(jnp.inf))
             else:
-                ratio = jnp.where(total == 0, 0.0, jnp.inf)
-                allow = jnp.where(env32 == 0, 0.0, jnp.inf)
-            ratio = jnp.where(finite, ratio, jnp.inf)
-            # Unconditional upward steps: no round-trip comparison for XLA to fold.
-            ratio32 = jnp.nextafter(ratio.astype(jnp.float32), jnp.float32(jnp.inf))
-            allow32 = jnp.nextafter(allow.astype(jnp.float32), jnp.float32(jnp.inf))
-        return ok, ratio32, allow32
-
-
-    def _binpack_guard_chunked(op, y, rounded):
-        """The f64 enclosures of the bin-packing adjoint, a chunk of tasks at a
-        time: the per-entry arithmetic of the unchunked branch of
-        ``_dense_abs_adjoint``, with float32 outputs of the primal size."""
-        base = op.base
-        I, R, B = base.I, base.R, base.B
-        rows = max(1, _BINPACK_GUARD_CHUNK_ENTRIES // B)
-        chunks = -(-I // rows)
-        pad = chunks * rows - I
-        q = (2*m+8)*np.finfo(np.float64).eps
-        gamma = 2*q/(1-q) if q < .5 else float('inf')
-        with jax.enable_x64():
-            yy = op.w.astype(jnp.float64)*y.astype(jnp.float64)
-            uu, ww = yy[:I], yy[I:].reshape(R, B)
-            aa = base.Rmat.astype(jnp.float64)
-            uu_c = jnp.pad(uu, (0, pad)).reshape(chunks, rows)
-            aa_c = jnp.pad(aa, ((0, 0), (0, pad))).reshape(R, chunks, rows).transpose(1, 0, 2)
-            rd_c = jnp.pad(rounded.reshape(I, B), ((0, pad), (0, 0))).reshape(chunks, rows, B)
-            abs_ww = jnp.abs(ww)
-
-            def one(args):
-                u, a, r = args
-                ref = u[:, None]+jnp.matmul(a.T, ww, precision=jax.lax.Precision.HIGHEST)
-                absolute = jnp.abs(u)[:, None]+jnp.matmul(jnp.abs(a).T, abs_ww,
-                                                         precision=jax.lax.Precision.HIGHEST)
-                error = jnp.abs(ref-r.astype(jnp.float64))+gamma*absolute
-                return absolute.astype(jnp.float32), error.astype(jnp.float32)
-
-            abs32, err32 = jax.lax.map(one, (uu_c, aa_c, rd_c))
-        return abs32.reshape(-1, B)[:I].reshape(-1), err32.reshape(-1, B)[:I].reshape(-1)
-
-    def _dense_abs_adjoint(y):
-        if not _guarded_orthant:
-            return jnp.zeros((), jnp.float32)
-        def subnormal(v):
-            bits = jax.lax.bitcast_convert_type(v, jnp.uint32) & 0x7fffffff
-            return jnp.any((bits != 0) & (bits < 0x00800000))
-        unsafe = subnormal(y)
-        for op in ops:
-            if type(op) is Dense:
-                unsafe |= subnormal(op.A)
-            elif type(op) is Diagonal:
-                unsafe |= subnormal(op.d)
-            else:
-                unsafe |= subnormal(op.w) | subnormal(op.base.Rmat)
-        rounded = rmatvec(y)
-        # Recompute the products, not an already rounded scalar, in a scoped
-        # X64 assessment. Opaque operators and iteration buffers are unchanged.
-        # Dense is the explicit small/validation operator; this can promote its
-        # stored matrix temporarily and is not a billion-vector memory promise.
-        if (len(ops) == 1 and type(ops[0]) is not Dense and type(ops[0]) is not Diagonal
-                and ops[0].base.I * ops[0].base.B > _BINPACK_GUARD_CHUNK_ENTRIES):
-            # A single bin-packing operator with many entries: the same
-            # per-entry f64 arithmetic in chunks of tasks, so that no f64
-            # array of the full primal size is held.  Every entry of the two
-            # enclosures depends on its own task and bin only, so the result
-            # is the same as the unchunked evaluation below.
-            absolute32, error32 = _binpack_guard_chunked(ops[0], y, rounded)
+                ratio32 = jnp.asarray(jnp.nan, jnp.float32)
+            disc32 = None
+            if kty32 is not None:
+                diff = jnp.abs(kty - jnp.asarray(kty32).astype(f64))
+                disc32 = jnp.nextafter(diff.astype(jnp.float32), jnp.float32(jnp.inf))
+        if disc32 is not None:
             zero = jnp.all(y == 0)
-            floor = jnp.where(zero, 0., 2*m*np.finfo(np.float32).tiny)
-            absolute32 = jnp.where(zero, 0., jnp.nextafter(absolute32, jnp.inf))
-            error32 = jnp.where(zero, 0., jnp.nextafter(error32, jnp.inf))+floor
-            return jnp.where(unsafe, jnp.inf, jnp.stack([absolute32, error32]))
-        with jax.enable_x64():
-            refs, absolutes = [], []
-            for op, (a, b) in zip(ops, slices):
-                yy = y[a:b].astype(jnp.float64)
-                if type(op) is Dense:
-                    aa = op.A.astype(jnp.float64)
-                    refs.append(jnp.matmul(aa.T, yy, precision=jax.lax.Precision.HIGHEST))
-                    absolutes.append(jnp.matmul(jnp.abs(aa).T, jnp.abs(yy),
-                                                precision=jax.lax.Precision.HIGHEST))
-                elif type(op) is Diagonal:
-                    product = op.d.astype(jnp.float64)*yy
-                    refs.append(product)
-                    absolutes.append(jnp.abs(product))
-                else:
-                    # Apply the declared BinPack structure in f64. Only its
-                    # stored R-by-I coefficients are promoted; the enormous
-                    # (I+R*B)-by-(I*B) operator is never formed.
-                    base = op.base
-                    yy = op.w.astype(jnp.float64)*yy
-                    uu, ww = yy[:base.I], yy[base.I:].reshape(base.R, base.B)
-                    aa = base.Rmat.astype(jnp.float64)
-                    refs.append((uu[:, None]+jnp.matmul(aa.T, ww,
-                                 precision=jax.lax.Precision.HIGHEST)).reshape(-1))
-                    absolutes.append((jnp.abs(uu)[:, None]+jnp.matmul(jnp.abs(aa).T,
-                                      jnp.abs(ww), precision=jax.lax.Precision.HIGHEST)).reshape(-1))
-            ref, absolute = sum(refs), sum(absolutes)
-            assert ref.dtype == jnp.float64 and absolute.dtype == jnp.float64
-            q = (2*m+8)*np.finfo(np.float64).eps
-            gamma = 2*q/(1-q) if q < .5 else float('inf')
-            error = jnp.abs(ref-rounded.astype(jnp.float64))+gamma*absolute
-            absolute32 = absolute.astype(jnp.float32)
-            error32 = error.astype(jnp.float32)
-        # Round the two nonnegative enclosures outward. Include flush-to-zero
-        # uncertainty for the original f32 action and refuse subnormal inputs.
-        zero = jnp.all(y == 0)
-        floor = jnp.where(zero, 0., 2*m*np.finfo(np.float32).tiny)
-        absolute32 = jnp.where(zero, 0., jnp.nextafter(absolute32, jnp.inf))
-        error32 = jnp.where(zero, 0., jnp.nextafter(error32, jnp.inf))+floor
-        return jnp.where(unsafe, jnp.inf, jnp.stack([absolute32, error32]))
+            disc32 = jnp.where(zero, 0.0, disc32 + 2 * m * _tiny32)
+            if _coupling_kind == "orthant":
+                disc32 = jnp.where(_subnormal32(y), jnp.inf, disc32)
+        if _coupling_kind == "orthant":
+            ok = ok & ~_subnormal32(y)
+        return ok, ratio32, disc32
 
-    def _dense_margin(absolute_product, z, *, materialized_ray=False):
-        if not _guarded_orthant:
-            return jnp.zeros((), jnp.float32)
-        # Measured f32 adjoint error + a roundoff envelope for the materialized
-        # scaled witness, cached product scaling and addition of the cost.
-        eps = float(np.finfo(np.float32).eps)
-        absolute, error = absolute_product[0], absolute_product[1]
-        # A supplied witness has already been materialized: its fresh adjoint
-        # error was measured above. Charge extra witness/cached-adjoint scaling
-        # only while proposing a ray point. Charging it again at recover=False
-        # could reject the very witness that just certified the solve.
-        return error + (4*eps*absolute if materialized_ray else 0.) + 2*eps*jnp.abs(z)
+    def _proposal_margin(disc, kty, z, a=1.0):
+        """How far inside the orthant a PROPOSAL is placed, from products
+        only: the measured float32-to-float64 discrepancy of its direction's
+        adjoint, scaled by |a|, plus 4 eps32 |a K^T y| for materializing the
+        scaled witness and 2 eps32 |z| for the cost addition.  A proposal is
+        never certified by this margin: the materialized witness goes through
+        the unchanged gates."""
+        return (jnp.abs(a) * disc + 4 * _eps32 * jnp.abs(a) * jnp.abs(kty)
+                + 2 * _eps32 * jnp.abs(z))
+
+    def _float64_adjoint_count(recover):
+        """Float64 adjoint products of one evaluation, counted at the call
+        sites of _coupling_float64 (an upper bound, see _assessment_work)."""
+        if not _float64_active():
+            return 0
+        if _coupling_kind == "orthant":
+            # Supplied gate, then per ray search (scaled, corrected) the
+            # direction's discrepancy and the materialized witness's gate, and
+            # with an anchor its proposal, its gate and its own ray search.
+            return 1 + ((4 + 4 * int(_anchor_ok)) if recover else 0)
+        # Supplied gate and report, then per ray search the direction's
+        # discrepancy, the settle decision, its scaled point and the
+        # materialized witness's gate.
+        return 2 + (8 if recover else 0)
 
     # PSD-type blocks (``resolved_sign_domain``) are decided with a RESOLVED
     # sign: ``conj_in_domain_resolved`` admits only what ``conj_in_domain``
@@ -4770,10 +4721,12 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         finite = jnp.all(jnp.isfinite(y)) & jnp.all(jnp.isfinite(z))
         if g_block is not None:
             coupling = _block_in_domain(g_block, z)
-            if _guarded_orthant:
+            if _orthant64():
+                # A proposal's margin (zero for a witness being certified) and
+                # the refusal of a subnormal witness, which a float32 product
+                # may flush to zero.  Both read the witness only.
                 coupling &= jnp.all(z <= -coupling_margin)
-                bits = jax.lax.bitcast_convert_type(y, jnp.uint32) & 0x7fffffff
-                coupling &= ~jnp.any((bits != 0) & (bits < 0x00800000))
+                coupling &= ~_subnormal32(y)
         else:
             # The conjugate of g = 0 is the indicator of {0}: no tolerance.
             coupling = jnp.all(z == 0)
@@ -4928,18 +4881,14 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         tolerance-free domain gates on represented data. It is not a general
         interval enclosure or a proof. """
         value = _dual_objective(y, z, l)
-        margin = _dense_margin(_dense_abs_adjoint(y), z)
-        finite_dual, coupling, per_block = _dual_domain_parts(y, z, margin)
-        if _marginal_orthant_guard:
+        finite_dual, coupling, per_block = _dual_domain_parts(y, z)
+        if _float64_active():
+            # The float32 test above stays.  The float64 decision on the same
+            # represented witness, through the operators' own adjoint
+            # products, must agree before any bound is reported.
             if c is None:
-                raise ValueError("marginal coupling assessment requires represented costs")
-            coupling &= _marginal_domain(y, c)
-        if _fft_l1_guard:
-            # The float32 test above stays; the float64 decision on the same
-            # represented witness must agree before any bound is reported.
-            if c is None:
-                raise ValueError("the FFT/l1 coupling assessment needs the cost c")
-            coupling = coupling & _fft_l1_assess(y, c)[0]
+                raise ValueError("the float64 coupling assessment needs the cost c")
+            coupling = coupling & _coupling_float64(y, c)[0]
         finite_value = jnp.isfinite(value)
         # A toleranced indicator value is not a feasible primal upper bound.
         # In a constrained family a valid lower may exceed J(x) at an
@@ -4962,11 +4911,11 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
 
     def _report_body(x, y, data):
         # Traced by the scalar evaluator ``report`` (jit of this body) AND
-        # by the batched evaluator (jit of vmap of this body).  The guarded
-        # assessment below opens a scoped float64 context; a transform
-        # applied to an already traced jaxpr would re-bind that block
-        # OUTSIDE the scope, where JAX truncates the f64 Dense/BinPack
-        # products to float32 and the f64 sum then fails.  Batching the
+        # by the batched evaluator (jit of vmap of this body).  The float64
+        # coupling assessment below opens a scoped float64 context.  A
+        # transform applied to an already traced jaxpr would re-bind that
+        # block OUTSIDE the scope, where JAX truncates the float64 adjoint
+        # products to float32 and the float64 sum then fails.  Batching the
         # body, not the jitted function, keeps every trace inside the scope.
         l, c = data
         checked = components(x, y, data)
@@ -5112,19 +5061,31 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
 
         return jax.lax.fori_loop(0, rounds, round_, y)
 
-    def _fft_l1_settle(y_dir, c, at, value, ok, a):
+    def _l1_band(disc, kty):
+        """The rounding-level band of an l1 coupling ratio along a direction,
+        per unit of the ray scaling, from products only: the measured
+        float32-to-float64 discrepancy of the direction's adjoint plus
+        4 eps32 |K^T y_dir|, over lam, rounded up.  A band for the scaled
+        fallback and a diagnostic.  It is never a slack on the domain."""
+        lam = float(g_block.lam)
+        spread = jnp.max(disc) + 4 * _eps32 * jnp.max(jnp.abs(kty))
+        band = spread / lam if lam > 0 else jnp.where(spread == 0, 0.0, jnp.inf)
+        return jnp.nextafter(jnp.asarray(band, jnp.float32), jnp.float32(jnp.inf))
+
+    def _l1_settle(y_dir, c, at, value, ok, a, band):
         """Decide the ray search's chosen point on its represented witness.
 
-        The float32 trials are proposals. Their winner ``a * y_dir`` is the
+        The float32 trials are proposals.  Their winner ``a * y_dir`` is the
         point ``evaluate`` returns, so its coupling is decided by
-        ``_fft_l1_assess``. When float32 accepted it and float64 places it
-        outside by no more than the float32 adjoint allowance (a rounding-level
-        disagreement), the witness is scaled into the domain,
-        a' = a (1 - 64 eps32) / ratio, and a' * y_dir is evaluated by the same
-        float32 gates and assessed in float64; that scaled point is what is
-        returned and certified. Otherwise the candidate is refused. Returns
-        (value, ok, a, engaged)."""
-        ok64, ratio, allow = _fft_l1_assess(a * y_dir, c)
+        ``_coupling_float64``.  When float32 accepted it and float64 places it
+        outside by no more than the direction's rounding band ``|a| band``
+        (``_l1_band``, a rounding-level disagreement), the witness is scaled
+        into the domain, a' = a (1 - 64 eps32) / ratio, and a' * y_dir is
+        evaluated by the same float32 gates and decided in float64.  That
+        scaled point is what is returned and certified.  Otherwise the
+        candidate is refused.  Returns (value, ok, a, engaged)."""
+        ok64, ratio, _ = _coupling_float64(a * y_dir, c)
+        allow = jnp.abs(a) * band + 4 * _eps32
         engage = (ok & ~ok64 & jnp.isfinite(ratio) & (ratio > 1.0)
                   & (ratio <= 1.0 + allow))
 
@@ -5132,7 +5093,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
             a2 = jax.lax.optimization_barrier(
                 a * jnp.float32(1.0 - 64.0 * _eps32) / ratio)
             v2, ok2 = at(a2)
-            return v2, ok2 & _fft_l1_assess(a2 * y_dir, c)[0], a2
+            return v2, ok2 & _coupling_float64(a2 * y_dir, c)[0], a2
 
         def kept(_):
             return value, ok & ok64, a
@@ -5143,13 +5104,15 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     def _ray_search(y_dir, kty, data, primal, return_engaged=False):
         """Best checked bound along {a * y_dir : a >= 0}.
 
-        K^T y_dir is supplied once and reused by trials. Guarded explicit
-        structures additionally prepare one counted reference/absolute adjoint
-        envelope per direction; trials do not repeat those products.
+        K^T y_dir is supplied once and reused by trials.  When the coupling is
+        recomputed in float64, one float64 adjoint of the direction measures
+        its float32-to-float64 discrepancy, which places the orthant trials
+        inside the domain (``_proposal_margin``) and bounds the l1 settle
+        band.  Trials do not repeat that product.
         """
         l, c = data
         eps = jnp.finfo(jnp.float32).eps
-        absolute_product = _dense_abs_adjoint(y_dir)
+        disc_dir = _coupling_float64(y_dir, c, kty)[2] if _float64_active() else None
 
         def at(a):
             yv = a * y_dir
@@ -5158,7 +5121,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
             constrained = (any(getattr(b, "is_indicator", False) for b in blocks)
                            or getattr(g_block, "is_indicator", False))
             below = jnp.asarray(True) if constrained else ~(value > primal)
-            margin = _dense_margin(jnp.abs(a)*absolute_product, z, materialized_ray=True)
+            margin = (_proposal_margin(disc_dir, kty, z, a) if _orthant64() else 0.0)
             ok = _dual_in_domain(yv, z, margin) & jnp.isfinite(value) & below
             return jnp.where(ok, value, -jnp.inf), ok
 
@@ -5229,16 +5192,17 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
 
         state = jax.lax.fori_loop(0, 28, golden, (lo, hi, x1, f1, x2, f2, best_a, best_v))
         best_a = state[6]
-        # Returns (value, ok, a, witness, z), plus the FFT/l1 settle flag when
-        # return_engaged; witness is the point a caller returns as the
+        # Returns (value, ok, a, witness, z), plus the l1 settle flag when
+        # return_engaged.  The witness is the point a caller returns as the
         # certifying dual and z its coupling argument.
         if not _psd_resolved:
             # Re-evaluate at the chosen scaling so the REPORTED number is exactly a
             # verified evaluation, never a value carried through the search.
             value, ok = at(best_a)
             engaged = jnp.asarray(False)
-            if _fft_l1_guard:
-                value, ok, best_a, engaged = _fft_l1_settle(y_dir, c, at, value, ok, best_a)
+            if _coupling_kind == "l1" and _float64_active():
+                value, ok, best_a, engaged = _l1_settle(
+                    y_dir, c, at, value, ok, best_a, _l1_band(disc_dir, kty))
         else:
             engaged = jnp.asarray(False)
         # Every family: the chosen point is re-validated AS
@@ -5410,12 +5374,11 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         l, c = data
         # Patch L: _anchor_base / _anchor_cone_mask are host arrays; jnp.asarray at each use
         # makes them traced constants exactly where the device arrays were (hoisted operands).
-        if _guarded_orthant:
-            # A proposal may replace subnormal multiplier coordinates by zero;
-            # every affected domain here is an orthant or the whole space.
+        if _orthant64():
+            # A proposal may replace subnormal multiplier coordinates by zero.
+            # Every affected domain here is an orthant or the whole space.
             # This changes only the proposed witness, then checks it normally.
-            bits = jax.lax.bitcast_convert_type(y, jnp.uint32) & 0x7fffffff
-            y = jnp.where((bits != 0) & (bits < 0x00800000), jnp.zeros_like(y), y)
+            y = _flush_subnormal32(y)
         if _psd_anchor:
             # If H=sym(K^T 1) is positive definite, y+t*1 changes the coupling
             # matrix Z into Z-tH. Weyl's inequality supplies a sufficient t.
@@ -5451,12 +5414,16 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         v = t * jnp.asarray(_anchor_base)
         # z is AFFINE in y, so it blends linearly:
         #   z((1-th) y + th v) = (1-th) z(y) + th z(v).
-        zy = _conj_argument(rmatvec(y), c)
+        kty_y = rmatvec(y)
+        zy = _conj_argument(kty_y, c)
         zv = _conj_argument(rmatvec(v), c)
         dz = zy - zv
-        # Clear the assessment envelope, not merely the rounded-zero boundary.
-        # The proposal still has to pass the complete fresh-witness check.
-        need_zy = zy + _dense_margin(_dense_abs_adjoint(y), zy, materialized_ray=True)
+        # Clear the measured float32-to-float64 discrepancy, not merely the
+        # rounded-zero boundary.  The proposal still has to pass the complete
+        # fresh-witness check.
+        need_zy = zy
+        if _orthant64():
+            need_zy = zy + _proposal_margin(_coupling_float64(y, c, kty_y)[2], kty_y, zy)
         ratio_z = jnp.where((need_zy > 0.0) & (dz > 0.0),
                             need_zy / jnp.where(dz > 0.0, dz, 1.0), 0.0)
         dy = y - v
@@ -5483,11 +5450,12 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     # With h = K^T w the coupling moves as z(y0 + s w) = z(y0) - s*h, and the
     # smallest s that clears z <= -margin wherever h > 0 is a closed-form
     # ratio.  The margin is a rounding allowance for the float32 coupling
-    # (4 eps32 times the summed block-adjoint magnitudes and |c|; twice the
-    # float64 envelope on the guarded Dense/BinPack families), so that the
-    # point is interior under both the float32 gate and a float64 recheck.
-    # NOTHING here awards: the shifted point is validated by the unchanged
-    # _strict_bound, exactly as a supplied witness is.
+    # (4 eps32 times the summed block-adjoint magnitudes and |c|, plus twice
+    # the products-only proposal margin of y0 when the coupling is recomputed
+    # in float64), so that the point is interior under both the float32 gate
+    # and the float64 recompute.  NOTHING here awards: the shifted point is
+    # validated by the unchanged _strict_bound, exactly as a supplied witness
+    # is.
     _shift_ok = False
     _shift_base = None
     if bound_capable_all and isinstance(g_block, NonNeg):
@@ -5507,9 +5475,8 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     def _shift_route(x, y, data):
         l, c = data
         primal = _primal_objective(x, l, c)
-        if _guarded_orthant:
-            bits = jax.lax.bitcast_convert_type(y, jnp.uint32) & 0x7fffffff
-            y = jnp.where((bits != 0) & (bits < 0x00800000), jnp.zeros_like(y), y)
+        if _orthant64():
+            y = _flush_subnormal32(y)
         pieces = [blk.conj_domain_project_exact(y[a:b]) for blk, (a, b) in zip(blocks, slices)]
         y0 = jnp.concatenate(pieces) if len(pieces) > 1 else pieces[0]
         terms = [op.rmatvec(y0[a:b]) for op, (a, b) in zip(ops, slices)]
@@ -5518,7 +5485,8 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         z0 = _conj_argument(kty0, c)
         h = rmatvec(jnp.asarray(_shift_base))
         eps = float(np.finfo(np.float32).eps)
-        guard = _dense_margin(_dense_abs_adjoint(y0), z0, materialized_ray=True)
+        guard = (_proposal_margin(_coupling_float64(y0, c, kty0)[2], kty0, z0)
+                 if _orthant64() else 0.0)
         margin = 2.0 * guard + 4.0 * eps * (magnitude + jnp.abs(z0))
         need = z0 + margin
         reachable = jnp.all((h > 0.0) | (need <= 0.0))
@@ -5543,9 +5511,21 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
     # so (alpha, beta) is dual feasible by construction and l^T y is a lower bound.
     # beta is the iterate's resource dual projected onto >= 0 (exact in float32).
     # alpha is formed in scoped float64 with a rounding allowance and rounded UP
-    # to float32; the materialized witness is validated by the unchanged
-    # _strict_bound (guarded BinPack float64 envelope).  Eligibility is decided on
-    # exact host facts: one NonNeg dual block, operator Weighted(BinPack, -1).
+    # to float32.  The materialized witness is validated by the unchanged
+    # _strict_bound (float32 gate and the float64 recompute through the
+    # operator's own adjoint).  Eligibility is decided on exact host facts: one
+    # NonNeg dual block, operator Weighted(BinPack, -1).
+    #
+    # STRUCTURE-USING (DUAL_ROUTE_STRUCTURE_USING["packing"]), kept on purpose.
+    # This route reads the resource matrix Rmat and the dimensions I, R and B of
+    # BinPack.  The smallest admissible alpha_i is a MAXIMUM over the columns
+    # task i touches, a max-plus operation on the operator's sparsity pattern.
+    # Forward and adjoint products give sums, and no combination of them yields
+    # that per-task maximum unless the route also knows which dual rows are
+    # tasks and that each column lies in exactly one task row with coefficient
+    # one, which is again the BinPack structure.  So no products-only form of
+    # this route exists, and it is labeled rather than removed.  Every bound it
+    # proposes is still decided by the products-only gates.
     _packing_ok = False
     _packing_op = None
     if (bound_capable_all and isinstance(g_block, NonNeg) and len(blocks) == 1
@@ -5587,27 +5567,45 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
                 "need_max": jnp.max(need.astype(jnp.float32))}
 
     # ---- dual-bound route "ridge": ridge_nonneg_compound (DUAL_ROUTES) ----
-    # g(F) = (rho/2)||F||^2 + I_+(F) read as one compound block: with the ridge
-    # compiled as its own dual block SumSquares(Diagonal(d) x), its multiplier is
-    # reconstructed from the others.  With Q = sum_{i != s} K_i^T y_i + c (the
-    # other blocks projected into their own domains), the coupling of column j
-    # is  d_j y_s,j >= -Q_j,  and the best y_s for d(y) = l_s^T y_s - |y_s|^2/2
-    # under it is  y_s = max(l_s, (-Q + allowance)/d)  -- [-Q]_+/d for l_s = 0,
-    # i.e. V = [-Q]_+ in the paper's notation.  The only remaining domain
-    # requirement is each other block's own (the PWL dual in [s_min, s_max],
-    # by the exact projection).  Formed in scoped float64, rounded up to
-    # float32, validated by the unchanged _strict_bound.  Eligibility: g NonNeg,
-    # exactly one SumSquares block whose operator is Diagonal(d > 0) on all n
-    # columns (exact host facts; nothing is read from an opaque operator).
+    # g(F) = (mu/2)||F||^2 + I_+(F) read as one compound block: with the ridge
+    # compiled as its own dual block through the identity,
+    # ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(mu)), its multiplier
+    # y_s is reconstructed from the others.  With Q = sum_{i != s} K_i^T y_i + c
+    # (the other blocks projected into their own domains), the coupling of
+    # column j is  y_s,j >= -Q_j  (the identity's adjoint is y_s itself), and
+    # the best y_s for d(y) = l_s^T y_s - |y_s|^2 / (2 mu) under it is
+    #     y_s = max(mu l_s, -Q + allowance),
+    # [-Q]_+ for l_s = 0, i.e. V = [-Q]_+ in the paper's notation.  The only
+    # remaining domain requirement is each other block's own (the PWL dual in
+    # [s_min, s_max], by the exact projection).  Formed in scoped float64,
+    # rounded up to float32, validated by the unchanged _strict_bound.
+    # Eligibility: g NonNeg, and exactly one dual block, among at least two,
+    # whose operator is the identity on all n columns and whose block is
+    # SumSquares scaled by mu > 0 (mu = 1 unscaled).  The scale mu is read from
+    # the block.  Nothing is read from any operator: the other blocks enter
+    # through their adjoint products.
+    def _sum_squares_scale(blk):
+        """mu when ``blk`` is SumSquares scaled by mu > 0 (1.0 unscaled), else
+        None.  A fact about the block, never about an operator."""
+        scale = 1.0
+        while type(blk) is _Scaled:
+            scale *= float(blk.c)
+            blk = blk.base
+        if type(blk) is SumSquares and math.isfinite(scale) and scale > 0:
+            return scale
+        return None
+
     _ridge_ok = False
     _ridge_index = None
+    _ridge_scale = None
     if bound_capable_all and isinstance(g_block, NonNeg) and len(blocks) >= 2:
         _cand = [i for i, (b, op) in enumerate(zip(blocks, ops))
-                 if type(b) is SumSquares and type(op) is Diagonal and tuple(op.shape) == (n, n)]
-        # The sign Diagonal declares about itself (``positive``); d is not read here.
-        if len(_cand) == 1 and getattr(ops[_cand[0]], "positive", None) is True:
+                 if isinstance(op, Identity) and tuple(op.shape) == (n, n)
+                 and _sum_squares_scale(b) is not None]
+        if len(_cand) == 1:
             _ridge_ok = True
             _ridge_index = _cand[0]
+            _ridge_scale = _sum_squares_scale(blocks[_cand[0]])
 
     def _ridge_route(x, y, data):
         l, c = data
@@ -5625,9 +5623,8 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
             Q = sum(t.astype(f64) for t in terms) + c.astype(f64)
             mag = sum(jnp.abs(t.astype(f64)) for t in terms) + jnp.abs(c.astype(f64))
             allowance = 3.0 * eps * (mag + jnp.abs(Q)) + 4.0 * tiny
-            dd = ops[j].d.astype(f64)
-            lower = (-Q + allowance) / dd
-            ys = jnp.maximum(l[a0:b0].astype(f64), lower)
+            lower = -Q + allowance
+            ys = jnp.maximum(_ridge_scale * l[a0:b0].astype(f64), lower)
             ys32 = ys.astype(jnp.float32)
             back = jax.lax.optimization_barrier(ys32).astype(f64)
             ys32 = jnp.where(back < ys, jnp.nextafter(ys32, jnp.asarray(jnp.inf, jnp.float32)), ys32)
@@ -5875,32 +5872,25 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
                     "n_corrected_dual_rounds": jnp.asarray(
                         float(rounds if recover else 0)),
                     "n_ray_searches": jnp.asarray(float(2 if recover else 0)),
-                    "n_dense_absolute_adjoints": jnp.asarray(float(
-                        (1 + (4 + 4*int(_anchor_ok) if recover else 0))
-                        if _dense_orthant_guard else 0)),
-                    "n_structured_absolute_adjoints": jnp.asarray(float(
-                        (1 + (4 + 4*int(_anchor_ok) if recover else 0))
-                        if _allocation_orthant_guard else 0)),
-                    "assessment_uses_float64": jnp.asarray(_guarded_orthant or _fft_l1_guard or _marginal_orthant_guard),
+                    # Float64 adjoint products of the coupling recompute,
+                    # counted at their call sites (zero when the coupling is
+                    # decided in float32 alone).
+                    "n_float64_adjoints": jnp.asarray(float(_float64_adjoint_count(recover))),
+                    "assessment_uses_float64": jnp.asarray(_float64_active()),
                     "n_anchor_constructions": jnp.asarray(
                         float(1 if (_anchor_ok and recover) else 0)),
                     "n_primal_restorations": jnp.asarray(
                         float(1 if (_restore_ok and recover) else 0))}
-            if _fft_l1_guard:
-                # The supplied witness's float64 coupling ratio and the a priori
-                # float32 allowance of its adjoint (both over lam, rounded up),
-                # and whether a ray search scaled its winner into the domain.
-                _ok64, sup_ratio, sup_allow = _fft_l1_assess(y, c)
-                out["fft_l1_supplied_ratio_float64"] = sup_ratio
-                out["fft_l1_supplied_allowance_float32"] = sup_allow
-                out["fft_l1_scaled_engaged"] = scaled_engaged
-                out["fft_l1_corrected_engaged"] = corrected_engaged
-                out["n_fft_float64_adjoints"] = jnp.asarray(float(
-                    2 + (6 if recover else 0) + (3 if (_anchor_ok and recover) else 0)))
-            out['n_dense_reference_adjoints'] = out['n_dense_absolute_adjoints']
-            out['n_dense_rounded_rechecks'] = out['n_dense_absolute_adjoints']
-            out['n_structured_reference_adjoints'] = out['n_structured_absolute_adjoints']
-            out['n_structured_rounded_rechecks'] = out['n_structured_absolute_adjoints']
+            if _coupling_kind == "l1" and _float64_active():
+                # The supplied witness's float64 coupling ratio, the measured
+                # float32-to-float64 discrepancy of its adjoint (both over lam,
+                # rounded up), and whether a ray search scaled its winner into
+                # the domain.
+                _ok64, sup_ratio, sup_disc = _coupling_float64(y, c, kty_supplied)
+                out["l1_supplied_ratio_float64"] = sup_ratio
+                out["l1_supplied_allowance_float32"] = _l1_band(sup_disc, jnp.zeros((), jnp.float32))
+                out["l1_scaled_engaged"] = scaled_engaged
+                out["l1_corrected_engaged"] = corrected_engaged
             if not with_dual:
                 return out
             # The dual point the reported bound was evaluated at, so an
@@ -5912,10 +5902,8 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         # One definition is used both to reserve work before a refinement and
         # to report it after evaluation. A previous observation can be cheaper
         # than a later assessment, so it cannot replace this structural bound.
-        guarded = int(bool(_dense_orthant_guard)) + int(bool(_allocation_orthant_guard))
-        guard_actions = 3 * guarded * (1 + (4 + 4*int(_anchor_ok) if recover else 0))
-        if _fft_l1_guard:
-            guard_actions += 2 + (6 if recover else 0) + (3 if (_anchor_ok and recover) else 0)
+        # Each float64 recompute of the coupling is one adjoint application.
+        guard_actions = _float64_adjoint_count(bool(recover))
         return {
             "corrected_dual": 2 * int(rounds) if recover else 0,
             "base_objective_and_duals": 4 if recover else 3,
@@ -5945,7 +5933,9 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
 
         Assessment arithmetic and logical action bounds are reported separately.
         This is not a general interval enclosure or proof and never runs the
-        optimizer. Explicit guarded structures use scoped float64 products.
+        optimizer. With a NonNeg or L1 primal block the coupling of every
+        witness is also decided on the operators' own adjoint products
+        recomputed in scoped float64.
         """
         rounds = int(rounds)
         if rounds < 0:
@@ -6019,15 +6009,12 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
                          4: "supplied_witness", 5: "zero_feasibility",
                          7: _nodc_witness.SOURCE}[code]
         out["bound_kind"] = "strict_dual" if out["objective_lower_bound_available"] else "none"
-        out["arithmetic"] = "mixed" if (_guarded_orthant or _fft_l1_guard or _marginal_orthant_guard or code == 7) else "float32"
-        out["coupling_arithmetic_guard"] = (
-            "marginal_float64_adjoint_envelope" if _marginal_orthant_guard else
-            "dense_float64_adjoint_envelope" if _dense_orthant_guard else
-            "binpack_float64_adjoint_envelope" if _allocation_orthant_guard else
-            "fftmask_l1_float64_adjoint_envelope" if _fft_l1_guard else
-            "operator_callback_arithmetic")
-        out["dense_assessment_matrix_dtype"] = "float64" if _dense_orthant_guard else None
-        out["structured_assessment_dtype"] = "float64" if _allocation_orthant_guard else None
+        out["arithmetic"] = "mixed" if (_float64_active() or code == 7) else "float32"
+        # How the coupling was decided: on the operators' own adjoint
+        # products recomputed in float64 as well as in float32, or in the
+        # operator callbacks' own (float32) arithmetic alone.
+        out["coupling_arithmetic_guard"] = ("float64_adjoint_products" if _float64_active()
+                                            else "operator_callback_arithmetic")
         out["objective_bound_capable"] = True
         # Counted at the call sites of the traced path.  The old fixed
         # `2*rounds + 3` predated the anchor, restoration and returned-point
@@ -6079,7 +6066,7 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
         """
         if not bound_capable_all:
             return None
-        if _guarded_orthant or _fft_l1_guard or _psd_resolved or _marginal_orthant_guard:
+        if _float64_active() or _psd_resolved:
             # The batching transform must preserve the scoped f64 literals
             # already present in this evaluator's jaxpr. Otherwise JAX can
             # canonicalize an addend to f32 while batching its f64 sum.
@@ -6173,7 +6160,8 @@ def compile_family(family, *, block=100, max_blocks=200, tol=1e-3,
                                          "ridge": bool(_ridge_ok)},
                             "enabled": sorted(_dual_routes_jit),
                             "operator_applications": dict(DUAL_ROUTE_OPERATOR_APPLICATIONS),
-                            "sources": dict(DUAL_ROUTE_SOURCES)},
+                            "sources": dict(DUAL_ROUTE_SOURCES),
+                            "structure_using": dict(DUAL_ROUTE_STRUCTURE_USING)},
             "scaling_classes": [b.scaling_class for b in blocks],
             "eval_kinds": [b.eval_kind for b in blocks]}
 

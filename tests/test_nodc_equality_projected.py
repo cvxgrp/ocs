@@ -81,7 +81,11 @@ def test_supplied_strict_witness_is_refused_without_route_when_disabled():
         # ray); whatever they find, the named route is absent and not claimed
         assert 'equality_projected' not in report
         assert report['source'] != 'equality_projected'
-        assert report['arithmetic'] == 'float32'
+        # Without the named route the coupling is still decided on the
+        # operators' own adjoints recomputed in float64, as in every NonNeg
+        # family (2026-12-09), so the arithmetic stays mixed.
+        assert report['coupling_arithmetic_guard'] == 'float64_adjoint_products'
+        assert report['arithmetic'] == 'mixed'
     finally:
         nodc_witness.configure(enabled=True)
     report = comp.objective_bound(jnp.ones(n), jnp.asarray(y), {'b': jnp.asarray(b)})

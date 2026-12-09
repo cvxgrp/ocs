@@ -135,8 +135,12 @@ def test_l1_conjugate_domain_carries_no_absolute_slack(excess):
     peak = np.float32(lam) + np.float32(excess)
     y = jnp.asarray([-float(peak), 0., 0., 0.], F32)
     c = cert(comp, jnp.zeros(4), y, data)
-    # The comparison the engine makes is in float32, against the float32 lam.
-    outside = bool(np.float32(np.abs(np.float32(-peak))) > np.float32(lam))
+    # The engine decides the coupling in float32 against the float32 lam AND
+    # on the float64 recompute against lam itself (2026-12-09).  The witness
+    # must pass both: at excess 0 the represented float32(1e-3) exceeds
+    # lam = 1e-3 by 4.7e-11, so it lies outside the domain and is refused.
+    outside = bool(np.float32(np.abs(np.float32(-peak))) > np.float32(lam)
+                   or np.float64(np.abs(np.float32(-peak))) > lam)
     if outside:
         assert unavailable(c), f"excess {excess} was accepted"
         assert status_of(c) == OBJECTIVE_BOUND_COUPLING_VIOLATED

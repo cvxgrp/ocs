@@ -84,16 +84,25 @@ def test_valid_dual_survives_cost_below_lower_at_approximately_feasible_point():
     assert decision['target_met']
     assert not decision['objective_bracket_valid']
 
-def test_dense_orthant_coupling_refuses_cancelled_negative_slack():
-    # The exact represented adjoint is -1; a float32 reduction may return 0.
+def _opaque(op):
+    """The same forward and adjoint products behind a closure: no class, no array."""
+    m,n=op.shape
+    return ocs.LinearOperator.from_forward(lambda v:op.matvec(v),n=n,m=m)
+
+@pytest.mark.parametrize('wrap',[False,True],ids=['dense','closure'])
+def test_dense_orthant_coupling_refuses_cancelled_negative_slack(wrap):
+    # The exact represented adjoint is -1. A float32 reduction may return 0,
+    # which the float32 test alone would accept. The coupling is decided again
+    # on the operator's own adjoint in float64, whatever the operator's class.
     A=np.array([[-1e8],[-1.],[1e8]],dtype='f')
+    op=_opaque(ocs.Dense(A)) if wrap else ocs.Dense(A)
     x=ocs.Variable(1)
-    comp=ocs.minimize([ocs.nonneg(x),ocs.equality(ocs.Dense(A)@x)]).compile(max_blocks=0)
+    comp=ocs.minimize([ocs.nonneg(x),ocs.equality(op@x)]).compile(max_blocks=0)
     report=comp.objective_bound(jnp.zeros(1),jnp.ones(3),{},recover=False)
     assert not report['objective_lower_bound_available']
-    assert report['n_dense_absolute_adjoints']==1
+    assert 'coupling' in report['supplied_dual_status']
     assert report['arithmetic']=='mixed'
-    assert report['dense_assessment_matrix_dtype']=='float64'
+    assert report['n_float64_adjoints']==1
     assert not jax.config.x64_enabled
     zero=comp.objective_bound(jnp.zeros(1),jnp.zeros(3),{},recover=False)
     assert zero['objective_lower_bound_available']
@@ -110,24 +119,76 @@ def test_dense_guard_recovers_interior_and_same_witness_independently():
         witness=np.asarray(report['certifying_dual'],dtype='d')
         assert np.all(A.astype('d').T@witness+c.astype('d') >= 0)
 
-def test_structured_orthant_coupling_refuses_cancelled_negative_slack():
+@pytest.mark.parametrize('wrap',[False,True],ids=['binpack','closure'])
+def test_structured_orthant_coupling_refuses_cancelled_negative_slack(wrap):
     # The BinPack resource adjoint is -1 in represented real arithmetic,
-    # although its f32 reduction can cancel it. No full operator is formed.
+    # although its f32 reduction can cancel it. No full operator is formed,
+    # and the decision is the same through a closure with the same products.
     R=np.array([[-1e8],[-1.],[1e8]],dtype='f')
     x=ocs.Variable(1)
     op=ocs.Weighted(ocs.BinPack(R,1),1.)
+    op=_opaque(op) if wrap else op
     comp=ocs.minimize([ocs.nonneg(x),ocs.equality(op@x),
                       ocs.sum_squares(ocs.Diagonal(jnp.ones(1))@x)]).compile(max_blocks=0)
     y=jnp.array([0.,1.,1.,1.,0.],dtype=jnp.float32)
     report=comp.objective_bound(jnp.zeros(1),y,{},recover=False)
     assert not report['objective_lower_bound_available']
-    assert report['n_structured_reference_adjoints']==1
-    assert report['n_dense_reference_adjoints']==0
-    assert report['coupling_arithmetic_guard']=='binpack_float64_adjoint_envelope'
+    assert 'coupling' in report['supplied_dual_status']
+    assert report['coupling_arithmetic_guard']=='float64_adjoint_products'
     assert report['arithmetic']=='mixed'
-    assert report['dense_assessment_matrix_dtype'] is None
     zero=comp.objective_bound(jnp.zeros(1),jnp.zeros(5),{},recover=False)
     assert zero['objective_lower_bound_available']
+    assert not jax.config.x64_enabled
+
+def test_float32_only_adjoint_keeps_the_float32_decision():
+    # An operator whose adjoint cannot be evaluated in float64 contributes its
+    # float32 product. With no such product in float64 the coupling is decided
+    # in float32 alone, the behavior of every opaque operator before 2026-12-09.
+    A=np.array([[1.,-.3],[.2,.7]],dtype='f')
+    c=np.array([1.,1.],dtype='f')
+    class Float32Only(ocs.LinearOperator):
+        def __init__(self):
+            super().__init__(A.shape)
+        def matvec(self,v):
+            return jnp.asarray(A)@jnp.asarray(v,jnp.float32)
+        def rmatvec(self,u):
+            return jnp.asarray(A).T@jnp.asarray(u,jnp.float32)
+    x=ocs.Variable(2)
+    comp=ocs.minimize([ocs.nonneg(x),ocs.equality(Float32Only()@x)],cost=c).compile(max_blocks=0)
+    y=np.linalg.solve(A.astype('d').T,-c.astype('d')).astype('f')*np.float32(2.)
+    report=comp.objective_bound(jnp.zeros(2),jnp.asarray(y),{},rounds=0)
+    assert report['coupling_arithmetic_guard']=='operator_callback_arithmetic'
+    assert report['arithmetic']=='float32' and report['n_float64_adjoints']==0
+    assert report['objective_lower_bound_available']
+    assert not jax.config.x64_enabled
+
+def test_host_callback_adjoint_keeps_the_float32_decision():
+    # A float64 adjoint through a host callback does not run where the
+    # assessment runs (float64 off: the callback receives float32 arguments),
+    # so the operator contributes its float32 product and the assessment
+    # still returns its bound instead of failing.
+    A=np.array([[1.,-.3],[.2,.7]],dtype='f')
+    c=np.array([1.,1.],dtype='f')
+    def host(v):
+        if v.dtype!=jnp.float64:
+            return v
+        return jax.pure_callback(lambda a:np.asarray(a),jax.ShapeDtypeStruct(v.shape,v.dtype),v)
+    class HostF64(ocs.LinearOperator):
+        def __init__(self):
+            super().__init__(A.shape)
+        def matvec(self,v):
+            v=host(v)
+            return jnp.asarray(A,v.dtype)@v
+        def rmatvec(self,u):
+            u=host(u)
+            return jnp.asarray(A,u.dtype).T@u
+    x=ocs.Variable(2)
+    comp=ocs.minimize([ocs.nonneg(x),ocs.equality(HostF64()@x)],cost=c).compile(max_blocks=0)
+    y=np.linalg.solve(A.astype('d').T,-c.astype('d')).astype('f')*np.float32(2.)
+    report=comp.objective_bound(jnp.zeros(2),jnp.asarray(y),{},rounds=0)
+    assert report['coupling_arithmetic_guard']=='operator_callback_arithmetic'
+    assert report['arithmetic']=='float32' and report['n_float64_adjoints']==0
+    assert report['objective_lower_bound_available']
     assert not jax.config.x64_enabled
 
 def test_dense_mixed_assessment_scalar_batch_context():

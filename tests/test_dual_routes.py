@@ -1,7 +1,7 @@
 """The dual-bound routes of the objective-gap controller (0.3.6).
 
 ``compile(dual_routes=...)`` adds three candidates, each for one structure
-decided on exact host facts: the recession shift, the packing-LP assignment
+decided at compile time: the recession shift, the packing-LP assignment
 dual and the compound ridge.  These tests check:
 
 1. the option: default, ``()``, subsets, refusals, and ``meta["dual_routes"]``;
@@ -100,7 +100,7 @@ def mcf_instance(K=4, seed=1):
     r = np.random.default_rng(seed)
     Ftrue = r.uniform(0.0, 0.6, (MCF_E, K)).astype(F32)
     d = (N @ Ftrue).reshape(-1).astype(np.float64)
-    return {"N": N, "K": K, "d": d.astype(F32), "sqrt_mu": F32(np.sqrt(MCF_MU))}
+    return {"N": N, "K": K, "d": d.astype(F32), "mu": MCF_MU}
 
 
 def mcf_problem(inst, ridge_op=None, second_ridge=False):
@@ -109,12 +109,14 @@ def mcf_problem(inst, ridge_op=None, second_ridge=False):
     n = E * K
     x = ocs.Variable(n)
     rhs = ocs.Parameter("rhs")
-    ridge = ridge_op if ridge_op is not None else ocs.Diagonal(inst["sqrt_mu"] * np.ones(n, F32))
-    terms = [ocs.nonneg(x), ocs.sum_squares(ridge @ x),
+    # The constant ridge as the examples write it: a dual term through the identity.
+    ridge = (ocs.sum_squares(ridge_op @ x) if ridge_op is not None
+             else ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(inst["mu"])))
+    terms = [ocs.nonneg(x), ridge,
              ocs.equality(ocs.MultiCommodityFlow(N, K) @ x - rhs),
              ocs.pwl(ocs.CommoditySum(E, K) @ x, MCF_SLOPES.astype(F32), MCF_INTER.astype(F32))]
     if second_ridge:
-        terms.append(ocs.sum_squares(ocs.Diagonal(np.full(n, 0.01, F32)) @ x))
+        terms.append(ocs.ir.Term(ocs.Identity(n), ocs.SumSquares().scaled(1e-4)))
     return ocs.minimize(terms), {"rhs": jnp.asarray(inst["d"])}
 
 
@@ -175,8 +177,8 @@ def mcf_float64(inst, y):
     N64 = inst["N"].astype(np.float64)
     E, K = inst["N"].shape[1], inst["K"]
     ys, ye, yp = mcf_split(inst, y)
-    sm = float(inst["sqrt_mu"])
-    KTy = (sm * ys.reshape(E, K) + N64.T @ ye.reshape(-1, K) + yp[:, None]).ravel()
+    mu = float(inst["mu"])
+    KTy = (ys.reshape(E, K) + N64.T @ ye.reshape(-1, K) + yp[:, None]).ravel()   # the identity: ys itself
     s32, r32 = MCF_SLOPES.astype(F32).astype(np.float64), MCF_INTER.astype(F32).astype(np.float64)
     in_dom = bool(np.all((yp >= s32.min()) & (yp <= s32.max())))
     member = bool(in_dom and np.all(-KTy <= 0.0))
@@ -185,7 +187,7 @@ def mcf_float64(inst, y):
     # every piece is active for these slopes, so g^* interpolates (s_j, -r_j)
     conj = np.interp(yp, s32, -r32)
     d64 = inst["d"].astype(np.float64)
-    return member, float(-d64 @ ye - 0.5 * ys @ ys - conj.sum())
+    return member, float(-d64 @ ye - 0.5 * ys @ ys / mu - conj.sum())   # (mu/2)||.||^2 has conjugate ||.||^2 / (2 mu)
 
 
 def mcf_optimum_consistent(inst):
@@ -203,7 +205,7 @@ def mcf_optimum_consistent(inst):
     S = cp.sum(F, axis=1)
     s32, r32 = MCF_SLOPES.astype(F32).astype(np.float64), MCF_INTER.astype(F32).astype(np.float64)
     phi = cp.max(cp.vstack([s32[j] * S + r32[j] for j in range(len(s32))]), axis=0)
-    mu = float(np.float64(inst["sqrt_mu"]) ** 2)
+    mu = float(inst["mu"])
     prob = cp.Problem(cp.Minimize(cp.sum(phi) + 0.5 * mu * cp.sum_squares(F)), [N64 @ F == D])
     prob.solve(solver="CLARABEL", tol_gap_abs=1e-10, tol_gap_rel=1e-10, tol_feas=1e-10)
     assert prob.status == "optimal", prob.status
@@ -279,6 +281,8 @@ def test_meta_records_requested_eligible_and_enabled(lp):
     assert meta["enabled"] == ["shift"]
     assert meta["operator_applications"] == DUAL_ROUTE_OPERATOR_APPLICATIONS
     assert meta["sources"] == DUAL_ROUTE_SOURCES
+    # packing reads the BinPack structure and says so. shift and ridge use products only.
+    assert set(meta["structure_using"]) == {"packing"}
     off = lp["prob"].compile(block=50, max_blocks=200, tol=1e-4, dual_routes=())
     assert off.meta["dual_routes"]["requested"] == []
     assert off.meta["dual_routes"]["eligible"]["shift"] is True
@@ -318,8 +322,9 @@ def test_near_misses_are_not_eligible():
     assert prob.compile(**PRICING_KW).meta["dual_routes"]["eligible"]["packing"] is False
     inst = mcf_instance()
     n = inst["N"].shape[1] * inst["K"]
-    # ridge needs Diagonal(d > 0) on all n columns, and exactly one such block
-    d = inst["sqrt_mu"] * np.ones(n, F32); d[3] = 0.0
+    # ridge needs a SumSquares block through the identity on all n columns (a
+    # Diagonal ridge, even with d > 0, is not one), and exactly one such block
+    d = np.full(n, np.sqrt(MCF_MU), F32)
     prob, _ = mcf_problem(inst, ridge_op=ocs.Diagonal(d))
     assert prob.compile(**MCF_KW).meta["dual_routes"]["eligible"]["ridge"] is False
     prob, _ = mcf_problem(inst, second_ridge=True)
@@ -344,7 +349,7 @@ def mcf_primal64(inst, x):
     S = F.sum(1)
     s32, r32 = MCF_SLOPES.astype(F32).astype(np.float64), MCF_INTER.astype(F32).astype(np.float64)
     phi = np.max(s32[None, :] * S[:, None] + r32[None, :], axis=1)
-    return float(phi.sum() + 0.5 * float(np.float64(inst["sqrt_mu"]) ** 2) * np.sum(F * F))
+    return float(phi.sum() + 0.5 * float(inst["mu"]) * np.sum(F * F))
 
 
 def test_pricing_routes_are_valid_against_independent_float64(pricing):
@@ -443,7 +448,7 @@ def _ridge_target(inst, y):
     tp = np.repeat(yp, K)
     Q = te + tp
     mag = np.abs(te) + np.abs(tp)
-    return np.maximum(0.0, (-Q + 3 * EPS * (mag + np.abs(Q)) + 4 * TINY) / float(inst["sqrt_mu"]))
+    return np.maximum(0.0, -Q + 3 * EPS * (mag + np.abs(Q)) + 4 * TINY)
 
 
 def _batched(fn, xs, ys, dense):
@@ -488,8 +493,8 @@ def test_ridge_rounds_up_single_and_batched(mcf):
     batched = _batched(fn, xs, ys, dense)
     # An entry whose float64 numerator cancels to the allowance's floor may be
     # formed with a different contraction on the device (measured: 0 against
-    # 1.5e-36); that floor, 4 tiny / d, is excused, nothing above it.
-    floor = 8 * TINY / float(inst["sqrt_mu"])
+    # 1.5e-36). That floor, 4 tiny, is excused, nothing above it.
+    floor = 8 * TINY
     for i, (x, y) in enumerate(zip(xs, ys)):
         single = fn(x, y, dense)
         target = _ridge_target(inst, y)
@@ -589,6 +594,7 @@ def test_routes_change_a_run_only_by_an_earlier_accepted_check(family, request):
         assert h["dual_route_seconds"] > 0.0
         for r in enabled:
             assert h["dual_routes"][r]["operator_applications"] == ops[r]
+            assert (h["dual_routes"][r]["structure_using"] is not None) == (r == "packing")
     # The returned witness is the certifying one and re-evaluates bit for bit.
     assert on.dual_source == "certifying"
     ob = fam["on"].objective_bound(on.x, on.y, fam["data"], recover=False)
