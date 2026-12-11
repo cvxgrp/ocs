@@ -108,7 +108,7 @@ Citing
 ------
 
 The paper describing OCS, by Miria Feng and Stephen Boyd, is in preparation,
-see :doc:`citing </citing/index>`.
+see `citing <https://github.com/cvxgrp/ocs>`__.
 
 .. toctree::
    :hidden:
@@ -120,3 +120,4 @@ see :doc:`citing </citing/index>`.
    quadratic_transport
    help/index
    citing/index
+   GitHub <https://github.com/cvxgrp/ocs>
